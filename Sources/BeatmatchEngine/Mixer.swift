@@ -446,6 +446,8 @@ public enum MixRenderer {
         let manualFadeDur = 0.75 * geometry.periodB
         let phraseFadeDur = 4.0 * geometry.periodB
         let aGain = Math.fromDB(geometry.aFaderDB)
+        let aFaderStart = geometry.tR
+        let aFaderEnd = geometry.tCut1 > geometry.tR + 1e-9 ? geometry.tCut1 : geometry.tR + geometry.periodB
         let bGain = Math.fromDB(geometry.bGainDB)
         let match = Math.fromDB(gmatch)
         var outL = [Double](repeating: 0, count: outputCount)
@@ -558,13 +560,8 @@ public enum MixRenderer {
             } else {
                 aRestGain = Curves.equalPowerOut(time, earlyMidFadeStart, aMidFadeEnd)
             }
-            let fader = Curves.raisedCosine(
-                time,
-                geometry.tB0 - 4 * geometry.periodB,
-                geometry.tB0,
-                1,
-                aGain
-            )
+            // A-fader: smooth channel-fader pull from Ramp (tR) to Cut (tCut1).
+            let fader = Curves.raisedCosine(time, aFaderStart, aFaderEnd, 1, aGain)
             var aRestLVal = aSplitL.rest[i]
             var aRestRVal = aSplitR.rest[i]
             if !aPercL.isEmpty && time > percDuckStart {
