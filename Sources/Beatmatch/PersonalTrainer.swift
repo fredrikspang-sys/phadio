@@ -119,7 +119,7 @@ final class PersonalTrainer {
             try classifier.write(
                 to: written,
                 metadata: MLModelMetadata(
-                    author: "Beatmatch",
+                    author: "Phadio",
                     shortDescription: "Personlig lydmodell",
                     version: "\(version)"
                 )

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a self-contained dist/Beatmatch.app.
+# Build a self-contained dist/Phadio.app.
 # Needs Xcode or the Command Line Tools (Swift). No Homebrew, no pkg-config.
 # Rubber Band is compiled into the binary from Vendor/rubberband.
 set -euo pipefail
@@ -22,20 +22,20 @@ if ! command -v otool >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Building Beatmatch (release). Rubber Band 4.0.0 is compiled in."
-swift build -c release --product Beatmatch
+echo "Building Phadio (release). Rubber Band 4.0.0 is compiled in."
+swift build -c release --product Phadio
 
-APP="${ROOT}/dist/Beatmatch.app"
+APP="${ROOT}/dist/Phadio.app"
 rm -rf "${APP}"
 mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
-cp "${ROOT}/.build/release/Beatmatch" "${APP}/Contents/MacOS/Beatmatch"
+cp "${ROOT}/.build/release/Phadio" "${APP}/Contents/MacOS/Phadio"
 cp "${ROOT}/packaging/Info.plist" "${APP}/Contents/Info.plist"
 if [[ -f "${ROOT}/Assets/AppIcon.icns" ]]; then
   cp "${ROOT}/Assets/AppIcon.icns" "${APP}/Contents/Resources/AppIcon.icns"
 fi
-chmod +x "${APP}/Contents/MacOS/Beatmatch"
+chmod +x "${APP}/Contents/MacOS/Phadio"
 
-BIN="${APP}/Contents/MacOS/Beatmatch"
+BIN="${APP}/Contents/MacOS/Phadio"
 echo "otool -L ${BIN}"
 otool -L "${BIN}"
 

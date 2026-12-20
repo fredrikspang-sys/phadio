@@ -651,7 +651,7 @@ struct LiveModeView: View {
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
-                .help(lang.t("Ta opp Master-utgangen tapsfritt som 24-bit WAV i ~/Music/Beatmatch-opptak/", "Record Master output losslessly as 24-bit WAV in ~/Music/Beatmatch-opptak/"))
+                .help(lang.t("Ta opp Master-utgangen tapsfritt som 24-bit WAV i ~/Music/Phadio-recordings/", "Record Master output losslessly as 24-bit WAV in ~/Music/Phadio-recordings/"))
 
                 if !live.isRecording, live.lastRecordedURL != nil {
                     Button {

@@ -90,10 +90,10 @@ public enum WAV {
         let rate = Double(load32(data, offset + 4))
         let bits = Int(load16(data, offset + 14))
         if channels != 1 && channels != 2 {
-            throw WAVError.message("\(name) has \(channels) channels. Beatmatch mixes mono or stereo.")
+            throw WAVError.message("\(name) has \(channels) channels. Phadio mixes mono or stereo.")
         }
         if rate < 8000 || rate > 384000 {
-            throw WAVError.message("\(name) has a sample rate Beatmatch cannot use (\(rate) Hz).")
+            throw WAVError.message("\(name) has a sample rate Phadio cannot use (\(rate) Hz).")
         }
         if tag == 1 {
             guard bits == 16 else {
@@ -113,15 +113,15 @@ public enum WAV {
             let pcm = guid + 0 < data.count && data[guid] == 0x01 && data[guid + 1] == 0x00
                 && data[guid + 2] == 0x00 && data[guid + 3] == 0x00
             guard pcm else {
-                throw WAVError.message("\(name) is not 16-bit PCM. Beatmatch does not convert float or compressed audio.")
+                throw WAVError.message("\(name) is not 16-bit PCM. Phadio does not convert float or compressed audio.")
             }
             return Format(channels: channels, rate: rate)
         }
-        throw WAVError.message("\(name) is not 16-bit PCM. Beatmatch does not convert other WAV encodings.")
+        throw WAVError.message("\(name) is not 16-bit PCM. Phadio does not convert other WAV encodings.")
     }
 
     private static func rejected(_ name: String, bits: Int) -> String {
-        "\(name) is \(bits)-bit. Beatmatch keeps 16-bit sources bit-exact and does not convert 24-bit or float WAV. Export 16-bit PCM at the song's own sample rate."
+        "\(name) is \(bits)-bit. Phadio keeps 16-bit sources bit-exact and does not convert 24-bit or float WAV. Export 16-bit PCM at the song's own sample rate."
     }
 
     private static func load16(_ data: Data, _ offset: Int) -> UInt16 {

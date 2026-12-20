@@ -233,7 +233,7 @@ enum GeometryBuilder {
         ceilingDBTP: Double
     ) throws -> TransitionGeometry {
         guard aGrid.sampleRate == sampleRate, bGrid.sampleRate == sampleRate else {
-            throw PlanError("Both songs must share one sample rate. Beatmatch does not resample.")
+            throw PlanError("Both songs must share one sample rate. Phadio does not resample.")
         }
         guard rampBeats >= 1, loopBeats >= 4 else {
             throw PlanError("The ramp and the loop each need at least one bar.")

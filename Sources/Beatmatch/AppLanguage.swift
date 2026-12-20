@@ -25,7 +25,7 @@ public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
 
     /// Thread-safe mirror of the active language so nonisolated helpers can read it without MainActor hops.
     private static let lock = OSAllocatedUnfairLock<AppLanguage>(
-        initialState: AppLanguage(rawValue: UserDefaults.standard.string(forKey: LanguageStore.defaultsKey) ?? "") ?? .nb
+        initialState: AppLanguage(rawValue: UserDefaults.standard.string(forKey: LanguageStore.defaultsKey) ?? "") ?? .en
     )
 
     public nonisolated static var current: AppLanguage {
@@ -39,7 +39,7 @@ public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
 
 @MainActor
 public final class LanguageStore: ObservableObject {
-    public nonisolated static let defaultsKey = "beatmatch.language"
+    public nonisolated static let defaultsKey = "phadio.language"
     public static let shared = LanguageStore()
 
     private let defaults: UserDefaults
@@ -59,7 +59,7 @@ public final class LanguageStore: ObservableObject {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        let saved = defaults.string(forKey: Self.defaultsKey).flatMap(AppLanguage.init(rawValue:)) ?? .nb
+        let saved = defaults.string(forKey: Self.defaultsKey).flatMap(AppLanguage.init(rawValue:)) ?? .en
         self.language = saved
         if defaults === UserDefaults.standard {
             AppLanguage.setCurrent(saved)

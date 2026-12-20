@@ -1,8 +1,8 @@
-# Beatmatch
+# Phadio
 
 > **⚠️ Experimental Beta — Use at Your Own Risk**
 >
-> Beatmatch is early-stage experimental DJ & mix-preparation software for macOS (Apple Silicon). Features, DSP pipelines, session formats, and UI layouts are under active development. **Always keep backups of your audio library and test thoroughly before relying on it for a live set or final master.**
+> Phadio is early-stage experimental DJ & mix-preparation software for macOS (Apple Silicon). Features, DSP pipelines, session formats, and UI layouts are under active development. **Always keep backups of your audio library and test thoroughly before relying on it for a live set or final master.**
 
 Native macOS pro-audio DJ workbench and automated transition studio built in pure Swift, SwiftUI, Metal, Accelerate/vDSP, CoreAudio, CoreMIDI, and CoreML — designed from the ground up for **Apple Silicon**.
 
@@ -10,7 +10,7 @@ Native macOS pro-audio DJ workbench and automated transition studio built in pur
 
 ## Powered by Apple Silicon, Neural Engine & Apple AI
 
-Beatmatch runs **100% locally on your Mac** with zero cloud subscriptions, zero external Python runtime, and hardware-accelerated Apple frameworks throughout the audio and ML pipeline:
+Phadio runs **100% locally on your Mac** with zero cloud subscriptions, zero external Python runtime, and hardware-accelerated Apple frameworks throughout the audio and ML pipeline:
 
 - **Apple Neural Engine + Metal GPU 4-Stem Separation (`CoreML` + `HTDemucs v4`)**
   - On-demand, offline separation into **Drums**, **Bass**, **Vocals**, and **Other** using `computeUnits = .all` (Apple Neural Engine + Metal GPU).
@@ -33,10 +33,10 @@ Beatmatch runs **100% locally on your Mac** with zero cloud subscriptions, zero 
 ## Screenshots
 
 ### Prepare Mode — Automated Transitions, Intensity Curve & Stem-Assisted Blends
-![Beatmatch Prepare Mode](docs/screenshots/prepare.png)
+![Phadio Prepare Mode](docs/screenshots/prepare.png)
 
 ### Live DJ Mode — Dual Decks, CoreML Stems, EQ Kill, Hot Cues & CoreMIDI
-![Beatmatch Live DJ Mode](docs/screenshots/live.png)
+![Phadio Live DJ Mode](docs/screenshots/live.png)
 
 ---
 
@@ -55,9 +55,9 @@ Beatmatch runs **100% locally on your Mac** with zero cloud subscriptions, zero 
 - **3-Band EQ + Instant EQ Kill (`K`)**: Kill Low/Mid/High bands without moving rotary knob positions.
 - **18-Segment Peak-Hold VU Meters** with clickable `CLIP` LEDs on Deck A, Deck B, and Master.
 - **4 Color-Coded Hot Cue Pads** per deck (persisted in session state and drawn on the waveform) plus playlist BPM `%` compatibility badges.
-- **Lossless 24-bit Live Master Recorder**: Record directly from the Master bus to native-rate 24-bit PCM WAV in `~/Music/Beatmatch-opptak/`.
+- **Lossless 24-bit Live Master Recorder**: Record directly from the Master bus to native-rate 24-bit PCM WAV in `~/Music/Phadio-recordings/`.
 - **Native CoreMIDI** with MIDI Learn popover.
-- **Instant Bilingual UI (`NO | EN`)**: Switch between Norwegian and English live from the top bar or menu bar without restarting.
+- **Instant Bilingual UI (`NO | EN`)**: Defaults to English; switch live between English and Norwegian from the top bar or menu bar without restarting.
 
 ---
 
@@ -70,9 +70,9 @@ Beatmatch runs **100% locally on your Mac** with zero cloud subscriptions, zero 
 ### Build & Package
 ```bash
 # Build release binary
-swift build -c release --product Beatmatch
+swift build -c release --product Phadio
 
-# Or build a self-contained macOS .app bundle in dist/Beatmatch.app
+# Or build a self-contained macOS .app bundle in dist/Phadio.app
 ./scripts/build_app.sh
 ```
 
@@ -85,17 +85,17 @@ swift test
 
 ## Optional: Installing the CoreML 4-Stem Model (`HTDemucs_CoreML`)
 
-Stem separation is **completely optional** — Beatmatch builds and runs without it. To enable on-demand Neural Engine 4-stem separation:
+Stem separation is **completely optional** — Phadio builds and runs without it. To enable on-demand Neural Engine 4-stem separation:
 
 1. Obtain the MIT-licensed CoreML conversion of Meta's HTDemucs v4 from HuggingFace: [`dexxdean/htdemucs-coreml`](https://huggingface.co/dexxdean/htdemucs-coreml) (`HTDemucs_CoreML.mlpackage` or compiled `.mlmodelc`).
 2. If you downloaded an `.mlpackage`, compile it once with Xcode's `coremlc`:
    ```bash
    xcrun coremlc compile HTDemucs_CoreML.mlpackage \
-     "$HOME/Library/Application Support/Beatmatch/models/"
+     "$HOME/Library/Application Support/Phadio/models/"
    ```
 3. Verify the compiled bundle exists at:
    ```
-   ~/Library/Application Support/Beatmatch/models/HTDemucs_CoreML.mlmodelc
+   ~/Library/Application Support/Phadio/models/HTDemucs_CoreML.mlmodelc
    ```
 
 Once placed there, clicking **Split stems** / **Del stems** on any deck or transition will automatically run CoreML on Apple Neural Engine + Metal GPU and cache the stems locally.

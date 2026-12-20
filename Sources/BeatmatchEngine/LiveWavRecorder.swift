@@ -55,12 +55,12 @@ public final class LiveWavRecorder: @unchecked Sendable {
     public static func defaultOutputURL() -> URL {
         let music = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Music")
-        let dir = music.appendingPathComponent("Beatmatch-opptak", isDirectory: true)
+        let dir = music.appendingPathComponent("Phadio-recordings", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyyMMdd-HHmmss"
         let stamp = fmt.string(from: Date())
-        return dir.appendingPathComponent("Beatmatch-Live-\(stamp).wav")
+        return dir.appendingPathComponent("Phadio-Live-\(stamp).wav")
     }
 
     public func start(sampleRate: Double, to url: URL? = nil) throws -> URL {

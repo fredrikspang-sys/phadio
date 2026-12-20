@@ -1332,9 +1332,26 @@ extension PlaylistModel {
 
     func trainingDirectory() -> URL {
         let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Beatmatch/training", isDirectory: true)
+            .appendingPathComponent("Phadio/training", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
+    }
+
+    func legacyTrainingDirectory() -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Beatmatch/training", isDirectory: true)
+    }
+
+    func readableTrainingFile(_ name: String) -> URL {
+        let primary = trainingDirectory().appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: primary.path) {
+            return primary
+        }
+        let legacy = legacyTrainingDirectory().appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: legacy.path) {
+            return legacy
+        }
+        return primary
     }
 
     func fileHash(_ url: URL) -> String {
@@ -1345,7 +1362,7 @@ extension PlaylistModel {
     }
 
     func reloadTraining() {
-        let url = trainingDirectory().appendingPathComponent("labels.json")
+        let url = readableTrainingFile("labels.json")
         guard let data = try? Data(contentsOf: url), let catalog = try? TrainingStore.decode(data) else {
             trainingCatalog = .empty
             return
@@ -1405,13 +1422,17 @@ extension PlaylistModel {
     }
 
     func currentModelURL() -> URL? {
-        let directory = trainingDirectory()
-        let indexURL = directory.appendingPathComponent("versions.json")
-        guard let data = try? Data(contentsOf: indexURL),
-              let index = try? JSONDecoder().decode(ModelVersionIndex.self, from: data),
-              let version = index.versions.max() else { return nil }
-        let url = directory.appendingPathComponent("model-v\(version).mlmodelc")
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        for directory in [trainingDirectory(), legacyTrainingDirectory()] {
+            let indexURL = directory.appendingPathComponent("versions.json")
+            guard let data = try? Data(contentsOf: indexURL),
+                  let index = try? JSONDecoder().decode(ModelVersionIndex.self, from: data),
+                  let version = index.versions.max() else { continue }
+            let url = directory.appendingPathComponent("model-v\(version).mlmodelc")
+            if FileManager.default.fileExists(atPath: url.path) {
+                return url
+            }
+        }
+        return nil
     }
 
     func trainPersonalModel() {
@@ -1420,7 +1441,7 @@ extension PlaylistModel {
         if #available(macOS 14, *) {
             trainingBusy = true
             trainingProgress = 0
-            trainingNote = "Klipper ut bekreftede regioner…"
+            trainingNote = L("Klipper ut bekreftede regioner…", "Extracting confirmed regions…")
             PersonalTrainer.shared.start(model: self)
             return
         }

@@ -36,14 +36,14 @@ enum Norwegian {
         if let name = name(in: trimmed, suffix: " has a data chunk that is not a whole number of frames.") {
             return "\(name) har en data-del som ikke går opp i hele rammer."
         }
-        if trimmed.contains(" channels. Beatmatch mixes mono or stereo.") {
-            return "Filen er verken mono eller stereo. Beatmatch mikser bare de to."
+        if trimmed.contains(" channels. Phadio mixes mono or stereo.") {
+            return "Filen er verken mono eller stereo. Phadio mikser bare de to."
         }
-        if trimmed.contains(" has a sample rate Beatmatch cannot use") {
+        if trimmed.contains(" has a sample rate Phadio cannot use") {
             return "Sampleraten kan ikke brukes."
         }
         if trimmed.contains(" is not 16-bit PCM.") {
-            return "Filen er ikke 16-bit PCM. Beatmatch gjør ikke om flyttall eller komprimert lyd."
+            return "Filen er ikke 16-bit PCM. Phadio gjør ikke om flyttall eller komprimert lyd."
         }
         if trimmed.hasPrefix("Could not create ") {
             return "Kunne ikke opprette filen."
@@ -96,7 +96,7 @@ enum Norwegian {
     }
 
     private static let phrases: [String: String] = [
-        "Add 16-bit WAV files. Beatmatch does not resample them.": "Legg til 16-bit WAV. Beatmatch sampler ikke om.",
+        "Add 16-bit WAV files. Phadio does not resample them.": "Legg til 16-bit WAV. Phadio sampler ikke om.",
         "Finding the beat grid…": "Finner takten…",
         "Wait for both songs to finish analysing.": "Vent til begge låtene er analysert.",
         "This transition has no clean rhythm loop.": "Denne overgangen har ingen ren rytmesløyfe.",
@@ -107,7 +107,7 @@ enum Norwegian {
         "No clean rhythm-only segment in the outgoing song. A loop would carry melody or humming into the next track. Set a loop start to override this, or raise the tonality threshold if a borderline bar should count as rhythm.": "Ingen ren rytme-sløyfe i låten som går ut. En sløyfe ville tatt med melodi eller nynning. Sett et sløyfestart for å overstyre, eller hev tonalitetsgrensen hvis en takt på grensen skal telle som rytme.",
         "No rhythmic segment found in the outgoing song. Set a loop start manually to override.": "Ingen rytmisk del funnet i låten som går ut. Sett sløyfestart manuelt for å overstyre.",
         "The loop is on a bar, but not on the phrase downbeat the grid preferred.": "Sløyfen ligger på en takt, men ikke på frase-nedslaget rutenettet foretrakk.",
-        "These two songs are not the same sample rate.": "Disse to låtene har ikke samme samplerate. Beatmatch sampler ikke om.",
+        "These two songs are not the same sample rate.": "Disse to låtene har ikke samme samplerate. Phadio sampler ikke om.",
         "The bass crossover is too close to the Nyquist frequency.": "Bassdelingen ligger for nær Nyquist-frekvensen.",
         "This loop is not clean. Melody or humming inside it will be repeated under the next song.": "Denne sløyfen er ikke ren. Melodi eller nynning inni den blir gjentatt under neste låt.",
         "The clean loop is on a bar, but not on the phrase downbeat the grid preferred.": "Den rene sløyfen ligger på en takt, men ikke på frase-nedslaget rutenettet foretrakk.",
@@ -127,9 +127,9 @@ enum Norwegian {
         "No clean rhythm loop.": "Ingen ren rytmesløyfe.",
         "This transition has no loop.": "Denne overgangen har ingen sløyfe.",
         "This transition was refused.": "Denne overgangen ble avvist.",
-        "Both songs must share one sample rate. Beatmatch does not resample.": "Begge låtene må ha samme samplerate. Beatmatch sampler ikke om.",
+        "Both songs must share one sample rate. Phadio does not resample.": "Begge låtene må ha samme samplerate. Phadio sampler ikke om.",
         "The rendered window is empty.": "Vinduet som skulle rendres er tomt.",
-        "Every song has to be the same sample rate. Beatmatch does not resample, so export them together at 48 kHz (or whichever rate they already share).": "Alle låtene må ha samme samplerate. Beatmatch sampler ikke om, så eksporter dem sammen på 48 kHz (eller den raten de allerede deler).",
+        "Every song has to be the same sample rate. Phadio does not resample, so export them together at 48 kHz (or whichever rate they already share).": "Alle låtene må ha samme samplerate. Phadio sampler ikke om, så eksporter dem sammen på 48 kHz (eller den raten de allerede deler).",
         "The ramp and the loop each need at least one bar.": "Både rampen og sløyfen trenger minst én takt.",
         "The bass swap has to land on a later beat than B's entry.": "Bassbyttet må komme på et senere slag enn der B kommer inn.",
         "A's melodic cut needs a later end beat than its start.": "Melodikuttet i A må slutte på et senere slag enn det starter.",
@@ -146,7 +146,7 @@ enum Norwegian {
     ]
 
     private static let prefixes: [(String, String)] = [
-        ("These two songs are not the same sample rate", "Disse to låtene har ikke samme samplerate. Beatmatch sampler ikke om."),
+        ("These two songs are not the same sample rate", "Disse to låtene har ikke samme samplerate. Phadio sampler ikke om."),
         ("A's melodic cut finishes after", "Melodikuttet i A slutter etter første melodiske slag i B. De to melodiene kan overlappe."),
         ("The output file is", "Utfilen og låtene har ikke samme samplerate.")
     ]

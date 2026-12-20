@@ -19,7 +19,7 @@ public enum TransitionPlanner {
         let incomingBeats = unique(incoming)
         if outgoingGrid.sampleRate != incomingGrid.sampleRate {
             return refused(
-                "These two songs are not the same sample rate (\(formatRate(outgoingGrid.sampleRate)) and \(formatRate(incomingGrid.sampleRate))). Beatmatch does not resample."
+                "These two songs are not the same sample rate (\(formatRate(outgoingGrid.sampleRate)) and \(formatRate(incomingGrid.sampleRate))). Phadio does not resample."
             )
         }
         let loop = chooseLoop(

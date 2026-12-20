@@ -182,7 +182,7 @@ final class PlaylistModel: ObservableObject {
     @Published var parameters: [String: TransitionParameters] = [:]
     @Published var measurements: [String: MixMeasurements] = [:]
     @Published var renderWarnings: [String: [String]] = [:]
-    @Published var status = L("Legg til 16-bit WAV. Beatmatch sampler ikke om.", "Add 16-bit WAV files. Beatmatch never resamples.")
+    @Published var status = L("Legg til 16-bit WAV. Phadio sampler ikke om.", "Add 16-bit WAV files. Phadio never resamples.")
     /// Antall pågående render-jobber (overgang/forhåndsvisning/miks). Telles ned i defer.
     @Published var busyCount = 0
     @Published var stemSeparationProgress: [String: Double] = [:]
@@ -936,7 +936,7 @@ final class PlaylistModel: ObservableObject {
     func renderPlaylistFromPanel() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.wav]
-        panel.nameFieldStringValue = "Beatmatch mix.wav"
+        panel.nameFieldStringValue = "Phadio mix.wav"
         panel.prompt = "Render"
         panel.message = L("Én sammenhengende 16-bit WAV på låtenes samplerate.", "One continuous 16-bit WAV at the songs' native sample rate.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -992,7 +992,8 @@ final class PlaylistModel: ObservableObject {
         loadedSession = true
         reloadTraining()
         reloadIntensityTraining()
-        guard let data = try? Data(contentsOf: sessionURL()),
+        let readURL = FileManager.default.fileExists(atPath: sessionURL().path) ? sessionURL() : legacySessionURL()
+        guard let data = try? Data(contentsOf: readURL),
               let saved = try? JSONDecoder().decode(SavedSession.self, from: data) else { return }
         parameters = saved.parameters
         approvedTransitions = saved.approved ?? [:]
@@ -1069,7 +1070,7 @@ final class PlaylistModel: ObservableObject {
         do {
             try WAV.write(url, left: left, right: right, sampleRate: rate)
             let note = url.deletingPathExtension().appendingPathExtension("txt")
-            var text = L("Beatmatch-utdrag", "Beatmatch Excerpt") + "\n\(from.url.lastPathComponent) → \(to.url.lastPathComponent)\n"
+            var text = L("Phadio-utdrag", "Phadio Excerpt") + "\n\(from.url.lastPathComponent) → \(to.url.lastPathComponent)\n"
             text += String(format: L("Melodisk overlapp %.2f s, bass-steg %+.2f dB, true peak %.2f dBTP\n", "Melodic overlap %.2f s, bass step %+.2f dB, true peak %.2f dBTP\n"),
                            span.measurements.melodicOverlapSeconds,
                            span.measurements.bassStepDB,
@@ -1098,7 +1099,7 @@ final class PlaylistModel: ObservableObject {
 
     private func summary(_ measurements: MixMeasurements) -> String {
         String(
-            format: "Melodisk overlapp %.2f s · bass-steg %+.1f dB · true peak %.1f dBTP · justering %+.1f ms",
+            format: L("Melodisk overlapp %.2f s · bass-steg %+.1f dB · true peak %.1f dBTP · justering %+.1f ms", "Melodic overlap %.2f s · bass step %+.1f dB · true peak %.1f dBTP · shift %+.1f ms"),
             measurements.melodicOverlapSeconds,
             measurements.bassStepDB,
             measurements.truePeakDBTP,
@@ -1107,6 +1108,12 @@ final class PlaylistModel: ObservableObject {
     }
 
     private func sessionURL() -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Phadio", isDirectory: true)
+            .appendingPathComponent("session.json")
+    }
+
+    private func legacySessionURL() -> URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Beatmatch", isDirectory: true)
             .appendingPathComponent("session.json")

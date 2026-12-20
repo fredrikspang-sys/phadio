@@ -43,11 +43,11 @@ let rubberBandLinkFlags = [
 #endif
 
 let package = Package(
-    name: "Beatmatch",
+    name: "Phadio",
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "BeatmatchEngine", targets: ["BeatmatchEngine"]),
-        .executable(name: "Beatmatch", targets: ["Beatmatch"]),
+        .executable(name: "Phadio", targets: ["Beatmatch"]),
     ],
     targets: [
         .target(

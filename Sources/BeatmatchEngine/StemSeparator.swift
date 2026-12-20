@@ -248,10 +248,21 @@ public final class StemSeparator: @unchecked Sendable {
 
     public static var defaultModelURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport
+        let primary = appSupport
+            .appendingPathComponent("Phadio", isDirectory: true)
+            .appendingPathComponent("models", isDirectory: true)
+            .appendingPathComponent("HTDemucs_CoreML.mlmodelc", isDirectory: true)
+        if FileManager.default.fileExists(atPath: primary.path) {
+            return primary
+        }
+        let legacy = appSupport
             .appendingPathComponent("Beatmatch", isDirectory: true)
             .appendingPathComponent("models", isDirectory: true)
             .appendingPathComponent("HTDemucs_CoreML.mlmodelc", isDirectory: true)
+        if FileManager.default.fileExists(atPath: legacy.path) {
+            return legacy
+        }
+        return primary
     }
 
     public static var isModelAvailable: Bool {

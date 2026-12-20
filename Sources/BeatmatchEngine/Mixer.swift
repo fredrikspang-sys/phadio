@@ -29,7 +29,7 @@ public enum MixRenderer {
             throw PlanError("This transition has no loop.")
         }
         guard a.sampleRate == b.sampleRate, a.sampleRate == aGrid.sampleRate else {
-            throw PlanError("Both songs must share one sample rate. Beatmatch does not resample.")
+            throw PlanError("Both songs must share one sample rate. Phadio does not resample.")
         }
         let sr = a.sampleRate
         var warnings = plan.warnings

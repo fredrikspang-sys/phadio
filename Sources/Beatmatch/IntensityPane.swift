@@ -231,7 +231,7 @@ extension PlaylistModel {
         return song(id)
     }
 
-    /// `~/Library/Application Support/Beatmatch/training/intensity-examples.json` on the Mac.
+    /// `~/Library/Application Support/Phadio/training/intensity-examples.json` on the Mac (with fallback to `Beatmatch`).
     /// The file is shared by every playlist.
     func intensityExamplesURL() -> URL {
         trainingDirectory().appendingPathComponent("intensity-examples.json")
@@ -242,13 +242,13 @@ extension PlaylistModel {
     }
 
     func reloadIntensityTraining() {
-        if let store = try? IntensityExampleStore.read(from: intensityExamplesURL()) {
+        if let store = try? IntensityExampleStore.read(from: readableTrainingFile("intensity-examples.json")) {
             intensityExamples = store
         }
-        if let ranks = try? IntensityRankStore.read(from: intensityRankingsURL()) {
+        if let ranks = try? IntensityRankStore.read(from: readableTrainingFile("intensity-rankings.json")) {
             intensityRankings = ranks
         }
-        if let trained = try? IntensityModel.read(from: intensityModelURL()), trained.isCompatible {
+        if let trained = try? IntensityModel.read(from: readableTrainingFile("intensity-model.json")), trained.isCompatible {
             intensityModel = trained
         }
     }
@@ -786,7 +786,7 @@ struct IntensityPane: View {
                     .foregroundStyle(.secondary)
             }
             trainingStatus(count)
-            Text("Lagret i \(model.trainingDirectory().path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
+            Text(L("Lagret i ", "Saved in ") + model.trainingDirectory().path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)

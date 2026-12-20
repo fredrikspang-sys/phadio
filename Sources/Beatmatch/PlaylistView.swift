@@ -382,7 +382,7 @@ struct PlaylistView: View {
 
     private var empty: some View {
         VStack(spacing: 12) {
-            Text("Beatmatch")
+            Text("Phadio")
                 .font(.largeTitle)
             Text(lang.t("Slipp 16-bit WAV her, eller trykk Legg til. Låtene blir liggende på sin egen samplerate. Bare en rytmesløyfe i låten som går ut strekkes i tid, og bare til neste låt er på sitt eget tempo.", "Drop 16-bit WAV files here, or click Add Songs. Tracks stay at their native sample rate. Only a rhythm loop in the outgoing song is time-stretched, and only until the next song runs at its own tempo."))
                 .multilineTextAlignment(.center)

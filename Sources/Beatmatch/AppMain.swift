@@ -107,7 +107,7 @@ struct BeatmatchApp: App {
 @main
 enum BeatmatchMain {
     static func main() {
-        print("Beatmatch's window is macOS 14 or newer. Build it there with scripts/build_app.sh.")
+        print("Phadio's window is macOS 14 or newer. Build it there with scripts/build_app.sh.")
         print("The audio engine and its tests build on this machine with swift test.")
     }
 }

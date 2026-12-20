@@ -64,7 +64,7 @@ public enum PlaylistRenderer {
         }
         let rate = songs[0].sampleRate
         guard songs.allSatisfy({ $0.sampleRate == rate }) else {
-            throw PlanError("Every song has to be the same sample rate. Beatmatch does not resample, so export them together at 48 kHz (or whichever rate they already share).")
+            throw PlanError("Every song has to be the same sample rate. Phadio does not resample, so export them together at 48 kHz (or whichever rate they already share).")
         }
         guard abs(writer.sampleRate - rate) < 0.5 else {
             throw PlanError("The output file is \(writer.sampleRate) Hz and the songs are \(rate) Hz.")
@@ -148,7 +148,7 @@ public enum PlaylistRenderer {
     }
 
     public static func reportText(_ reports: [TransitionReport], names: [String]) -> String {
-        var lines = ["Beatmatch mix", ""]
+        var lines = ["Phadio mix", ""]
         for (index, name) in names.enumerated() {
             lines.append("\(index + 1). \(name)")
         }
