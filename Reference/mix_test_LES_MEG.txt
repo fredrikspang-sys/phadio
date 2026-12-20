@@ -1,0 +1,371 @@
+Mikse-test – to låter med beatmatchet krysstoning (egen metode)
+================================================================
+
+Låter (fra Nordic_Radio):
+  A (utgående):  15_Trelur_og_langeleik_35d29378.wav      68,996 BPM (jevn)
+  B (innkommende): 04_Varden_brenn_ba745bb6.wav           70,018 BPM (jevn)
+  Temposkforskjell: B er ca. 1,5 % raskere enn A.
+
+Laget med vår egen metode (samme som beatmatch_test_full.wav):
+librosa-basert slagsporing og rutenetttilpasning, Rubber Band R2 med tidskart,
+miksing i Python. pyCrossfade ble ikke brukt (droppet etter beskjed).
+
+Innhold i fila (3:00):
+  0:00 – 0:55,7   A alene. Fila starter ved 2:08,9 i A (taktslag), 16 takter før krysstoningen.
+  0:55,7          Krysstoningen starter på taktslag (A ved 3:04,5; B ved 0:00,2, sitt første taktslag).
+  0:55,7 – 1:51,3 Krysstoning, 16 takter, låst til A's tempo (69,0 BPM). B er strukket ned ca. 1,5 %
+                  til A's tempo, slik at slagene ligger oppå hverandre hele veien.
+  1:23,5          Bassbytte på taktslag (midt i krysstoningen, etter 8 takter): A's bass under 200 Hz
+                  kuttes og B's bass slippes inn, over et halvt slag. Før dette er B lavkuttet under 200 Hz.
+  1:51,3          Krysstoningen slutter på taktslag; A er helt ute.
+  1:51,3 – 2:32,7 B går gradvis tilbake fra 69,0 til sitt eget tempo 70,0 BPM over 12 takter
+                  (S-kurve, starter og slutter på taktslag).
+  2:32,7 – 3:00,2 B i eget tempo, fram til 2:03,5 i B. Siste 0,5 s tones ut.
+
+Volumkurve: equal-power (cos/sin) for mellomtone og diskant. Ingen normalisering eller
+komprimering; toppnivå -2,3 dBFS, -24,6 LUFS integrert. Tonehøyden er ikke endret.
+
+Tempokurve (BPM i fila):
+  Tid       A         B
+  0:00,0    69,00     –
+  0:55,7    69,00     69,00   (B kommer inn, synket til A)
+  1:23,5    69,00     69,00   (bassbytte)
+  1:51,3    (ute)     69,00   (krysstoning slutt, tempoøkningen starter)
+  1:58,3              69,07
+  2:05,2              69,26
+  2:12,1              69,50
+  2:19,0              69,75
+  2:25,9              69,94
+  2:32,7              70,02   (tilbake i eget tempo)
+  3:00,2              70,02
+
+Siden forskjellen bare er 1,5 %, ble A ikke endret; bare B synkes og går så tilbake.
+
+Kontroll:
+  Slagene i B ligger i snitt innenfor ca. 0–15 ms fra planen gjennom krysstoning og tempoøkning.
+  Taktslagene (enere) i A og B faller på samme slag.
+  Målt tempo i 4-takters vinduer: ca. 69,0 fram til 1:51, så 69,0 -> 69,6 -> 69,95 -> 70,0.
+  Ingen klikk ved overgangene.
+
+Filer: mix_test_Trelur_og_langeleik_Varden_brenn.wav (44,1 kHz / 16 bit) og .mp3 (320 kbps).
+
+----------------------------------------------------------------
+v2 – forbedret lydkvalitet (samme mikseplan som over)
+----------------------------------------------------------------
+Filer: mix_test_Trelur_og_langeleik_Varden_brenn_v2.wav (48 kHz / 16 bit) og .mp3 (320 kbps, 48 kHz).
+v1 er beholdt. Låter, tidslinje, bassbytte og 12-takters tempoøkning er uendret.
+
+Hva som var galt i v1:
+  - v1 ble sample-rate-konvertert fra 48 til 44,1 kHz. Selve den urørte delen av A var ellers
+    identisk med originalen ved 48 kHz.
+  - Hele B, også delen etter tempoøkningen der B går i sitt eget tempo, gikk gjennom
+    Rubber Band R2. Der avvek B tydelig fra originalen (nulltest bare ca. -2 dB, korrelasjon 0,68).
+  - Bassbyttet brukte et brattere filter (8. orden, nullfase) med lengre ringing.
+
+Hva som er endret i v2:
+  - Ingen resampling. Alt er gjort i 32-bit float ved 48 kHz.
+  - Bare B fra innslaget til slutten av tempoøkningen (pluss 4 s overlapping) er strukket,
+    med Rubber Band R3 (--fine) og --formant. R3 ga klart renere resultat enn R2 i målingene.
+  - A før krysstoningen og B etter tempoøkningen er eksakte kopier av originalene.
+  - Skjøten tilbake til original B ligger på taktslaget ved 2:32,7, med 15 ms equal-power krysstoning,
+    fasejustert (behandlet B og original nuller til ca. -95 dB rett før skjøten).
+  - Bassbyttet bruker lineærfase Linkwitz-Riley 24 dB/oktav ved 200 Hz.
+  - 16-bit bare én gang til slutt. TPDF-dither er bare lagt på de behandlede delene, slik at
+    de ubehandlede delene forblir bit-eksakte. Ingen limiter eller komprimering.
+  - Toppnivå -1,3 dBTP, -14,6 LUFS integrert.
+
+-----------------------------------------
+v3 (17.12.2026): diskant-hoppet ved 1:30
+-----------------------------------------
+Filer: mix_test_Trelur_og_langeleik_Varden_brenn_v3.wav (48 kHz / 16 bit) og .mp3 (320 kbps, 48 kHz).
+v1 og v2 er beholdt.
+
+Årsak:
+  - Det er ikke diskanten som øker. Over 4 kHz og over 8 kHz ligger nivået i miksen flatt
+    eller synker fra ca. 1:26 til 1:36 (>4 kHz ca. -33 til -38 dB før, ca. -38 dB i hullet).
+  - Det som skjer, er at bassen forsvinner. Etter bassbyttet ved 1:23,5 kommer bassen bare fra B
+    (Varden brenn). I B sin original forsvinner subbassen ved kildetid ca. 31-41 s
+    (miks ca. 1:26-1:37) og igjen ved ca. 44-48 s (miks ca. 1:40-1:43,5).
+  - 20-120 Hz i miksen: -13,6 dB før (1:22-1:25), -27,3 dB i første hull (1:27-1:36,5),
+    -42,1 dB i andre hull (1:40-1:43,5).
+  - Spektralt tyngdepunkt: 183 Hz før, 662 Hz i første hull, 798 Hz i andre hull.
+    Når bassen er borte, høres resten lysere ut, og det oppleves som et diskant-hopp.
+  - Ingen behandlingsfeil: A's og B's diskant, fade-kurver, R3-strekk, delefilter og skjøt
+    viser ikke noe sprang i diskanten.
+
+Hva som er endret i v3:
+  - Bassbyttet ved 1:23,5 er som før. Der B's bass faller bort etterpå, føres A's egen bass
+    (under 200 Hz, samme lineærfase Linkwitz-Riley 24 dB/oktav-deling) gradvis tilbake,
+    og den tas gradvis ut igjen når B's bass kommer tilbake. Fyllingen styres av målt
+    bassnivå i B sammenlignet med A, med ca. 0,75 s forsprang og ca. 1 s utjevning,
+    så det ikke pumper.
+  - A's bassfylling: inn fra ca. 1:26, full fra ca. 1:28 til 1:36,5, ut igjen til 1:38.
+    Andre hull: inn ca. 1:39-1:40, ut ca. 1:43,5-1:45. Et mindre fall rundt 1:47 fylles delvis.
+  - Ingen endring av diskant, EQ, limiter eller komprimering. B er nøyaktig som i v2.
+  - Fortsatt 48 kHz, 32-bit float, ingen resampling, R3 for B's strukkede del,
+    TPDF-dither bare på behandlede deler ved 16-bit til slutt.
+
+Målt i v3:
+  - 20-120 Hz: -13,6 dB før, -14,8 dB i første hull, -16,6 dB i andre hull.
+  - Spektralt tyngdepunkt: 182 Hz før, 153 Hz i første hull, 198 Hz i andre hull.
+  - Diskant over 4 kHz uendret fra v2.
+  - Bit-identisk med v2 før 1:20 og etter 1:52. Endringene ligger mellom 1:23,7 og 1:50,6.
+  - A før krysstoningen og B etter skjøten ved 2:32,8 er like eksakte som i v2.
+  - Toppnivå -1,3 dBTP, -14,3 LUFS integrert.
+
+Andre steder:
+  - Ca. 0:20-0:26: A alene, bassen i A's eget arrangement faller (20-120 Hz ned mot -36 dB).
+    Ikke en miksfeil, og uendret.
+  - Ca. 1:05-1:08: mildere bassfall i begge låtene, før bassbyttet. Uendret.
+  - Ca. 1:47: mindre bassfall i B, delvis fylt i v3.
+  - Ca. 2:40-2:45: B alene, mildt fall. Uendret.
+
+-----------------------------------------
+v4 (17.12.2026): "over saturation" ved 1:10
+-----------------------------------------
+Filer: mix_test_Trelur_og_langeleik_Varden_brenn_v4.wav (48 kHz / 16 bit) og .mp3 (320 kbps, 48 kHz).
+v1, v2 og v3 er beholdt.
+
+Årsak:
+  - Det er ikke miksen som overstyrer. Ved 1:10 er sant toppnivå -4,2 dBTP, og ingen samples
+    er nær full skala. Summen er bare 0,1 dB høyere (RMS) enn A alene, og mellomtonen
+    (200 Hz-4 kHz) bare 0,7 dB tettere.
+  - B (Varden brenn) ligger ca. 14 dB under A ved 1:10 (topp -13,9 mot -5,7 dBFS), så B bidrar lite.
+  - Toneartene er ikke i konflikt: stemming A +0,02 halvtoner, B 0,00. Kroma-likhet A/B 0,78-0,80
+    rundt 1:10. Taktslagene ligger innenfor ca. 5 ms.
+  - Kilden: ved 1:09,5 (A-kildetid 3:18,4) kommer A tilbake fra en mørk del til en lys, tett del
+    med kraftig bass og slag med bredbåndet diskant (5-12 kHz opp til -26 dB ved 1:10,4,
+    mot ca. -40 til -50 dB rett før). Diskant 5-16 kHz i forhold til mellomtone 150-2000 Hz:
+    -22,6 dB før (1:08-1:09,5), -11,5 dB etter (1:09,5-1:16). Samme lyse klang som i starten
+    av miksen (0:00-0:13: -11,8 dB).
+  - Verken A eller B er klippet: topp -3,7 og -3,4 dBFS, lengste rekke samples innenfor 0,4 dB
+    av toppen er 2-3 samples, ingen flate topper.
+  - A i miksen ved 1:10 er lik originalen ganget med fade-nivået (avvik over 1 kHz -75 dB).
+    B's R3-strekk har samme spektrum som B-originalen ved kildetid ca. 14,4 s (innenfor ca. 1 dB per bånd).
+
+Hva som er endret i v4:
+  - Et mildt lineærfase hyllesnitt på bare A's bidrag: -4 dB over 5 kHz, 0 dB under 3 kHz.
+  - Det fases inn over 2 takter fra 1:02,5 til 1:09,2 (mens A er mørk, så det høres ikke som et hopp),
+    og fases ut over 2 takter fra 1:44,4 til 1:51,3 sammen med A's egen uttoning.
+  - Ingen endring av nivå, bass, B, limiter eller komprimering.
+  - Fortsatt 48 kHz, 32-bit float, ingen resampling, R3 for B's strukkede del,
+    TPDF-dither bare på behandlede deler. Ingen ny resampling var nødvendig.
+
+Målt i v4:
+  - 1:09,5-1:16: diskant/mellomtone -11,5 dB i v3, -15,4 dB i v4. RMS uendret -13,8 dB.
+    Sant toppnivå -3,9 dBTP i v3, -4,2 dBTP i v4.
+  - 1:16-1:23,5: diskant/mellomtone -13,5 dB i v3, -17,3 dB i v4.
+  - Bit-identisk med v3 før 1:02,5 og etter 1:51,2. A før krysstoningen og B etter skjøten
+    ved 2:32,8 er like eksakte som i v3.
+  - Toppnivå -1,3 dBTP, -14,3 LUFS integrert.
+
+Andre steder i v4:
+  - 0:00-0:13: A alene, samme lyse klang (diskant/mellomtone ca. -11 dB). Ikke endret.
+  - 1:22-1:23,5: ved bassbyttet summeres bassen fra begge låtene, +2,5 dB over den sterkeste.
+    Sant toppnivå -2,2 dBTP. Ingen klipping.
+  - 1:36-1:40: summen ligger +2 til +2,8 dB over den sterkeste låten, sant toppnivå ned til -1,6 dBTP.
+    Ingen klipping.
+  - 1:52-2:38 og 2:46-3:00: B alene, lys klang (diskant/mellomtone ca. -10 til -14 dB),
+    som i B-originalen. Ikke endret.
+  - Ingen steder i v4 er det klipping eller samples nær full skala.
+
+-----------------------------------------
+v5 (17.12.2026): ny overgang som en DJ ville gjort den, med loop
+-----------------------------------------
+Filer: mix_test_Trelur_og_langeleik_Varden_brenn_v5.wav (48 kHz / 16 bit) og .mp3 (320 kbps, 48 kHz).
+v1-v4 er beholdt. Lengde 2:46.
+
+Hvorfor nytt miksepunkt:
+  - I v1-v4 lå overgangen midt i A's lyse felepart (A-kildetid 3:04,5-4:00,2) samtidig som B's fele
+    startet. Begge felene spilte da for fullt (målt harmonisk mellomtone 300 Hz-4 kHz:
+    A og B innenfor 6 dB av hverandre i 19,7 s i v4).
+  - A har en tynn del fra kildetid 2:22,8 (taktslag 164): først et breakdown uten bass, så fra 2:36,7
+    (taktslag 180) 4 takter med bare rytme og bass, uten fele. Harmonisk mellomtone ca. 28-31 dB
+    mot 38-42 dB i fele-delene, bass fullt (47-51 dB).
+  - B's bass er ikke stabil før B-kildetid ca. 0:48-0:55 (hull ved 0:31-0:41 og 0:44-0:48).
+    Bassbyttet er derfor lagt på B's taktslag 64 (kildetid 0:55,1), der bassen er solid.
+  - A's lyse del spilles ikke lenger, så diskant-hyllesnittet fra v4 er fjernet.
+  - Bassfyllingen fra v3/v4 er fjernet: bare én bass om gangen.
+
+Loop (A, rytme og bass uten fele):
+  - Kilde: A 2:36,705-2:50,619 (156,7053-170,6191 s), taktslag 180-196 = 4 takter,
+    667 861 samples (4 takter ved 68,996 BPM), på taktgrensene i beat-griddet.
+  - Spilles 3 ganger totalt: én gang naturlig + 2 repetisjoner (12 takter).
+  - Repetisjonene er sample-eksakte kopier av originalen. Skjøtene er 5 ms equal-power krysstoning
+    (ved 1:09,57 og 1:23,48). Ingen klikk målt: diskant over 6 kHz i skjøten -40 dB, svakere enn
+    vanlige slag rundt (-31 dB).
+
+Tidslinje (miks-tid):
+  0:00,00-0:41,74  A alene, bit-eksakt (A-kildetid 1:41,05-2:22,79, taktslag 116-164).
+  0:41,74  B starter fra begynnelsen (B-kildetid 0:00,23, taktslag 0), synket til A's tempo (R3).
+           B: bass av, mellomtone -20 dB, diskant tones inn (equal-power) over 4 takter til 0:55,66.
+           B totalt -2 dB i overlappen. A spiller sitt breakdown (lite fele, ingen bass).
+  0:52,18-0:55,66  A's fader trekkes ned 1 takt: mellomtone/diskant -3 dB, bass -1,5 dB (headroom).
+  0:55,66  Mellomtone-bytte på frasegrensen (A-taktslag 180), over 2 slag (0:54,79-0:56,52):
+           B's mellomtone -20 dB -> 0 dB. A er nå i rytmedelen uten fele, og A's mellomtone
+           beholdes urørt så loopen forblir original.
+  0:55,66-1:09,57  A taktslag 180-196 naturlig (loop-gang 1).
+  1:09,57  Loop-repetisjon 1.
+  1:23,48  Loop-repetisjon 2. A's mellomtone og diskant tones ut (raised cosine) over 4 takter.
+  1:37,40  Bassbytte på B-taktslag 64 over 1/4 slag (1:37,29-1:37,51): A's bass ut, B's bass inn.
+           A er ferdig. B er her i sin egen rolige rytmedel.
+  1:37,40-1:44,36  B's fader tilbake til 0 dB over 2 takter.
+  1:37,40-2:18,83  Tempoøkning 69,00 -> 70,02 BPM over 12 takter (som før).
+  2:18,83  Skjøt til original B (15 ms), bit-eksakt til slutten.
+
+Filtre og kvalitet:
+  - 3-bånds deling med lineærfase Linkwitz-Riley 24 dB/oktav ved 200 Hz og 4 kHz
+    (komplementær, eksakt rekonstruksjon).
+  - 48 kHz, 32-bit float, ingen resampling. R3 (--fine, --formant) bare for B's strukkede del.
+    TPDF-dither bare på behandlede deler. Ingen limiter eller komprimering.
+  - A er bit-eksakt til 0:41,7 i 16-bit-filen (i float til 0:52,18). B er bit-eksakt fra 2:18,86.
+
+Målt, v4 mot v5:
+  - Mellomtone (harmonisk, 300 Hz-4 kHz) innenfor 6 dB: v4 19,7 s, v5 10,3 s. I v5 skjer det mest
+    ved 0:52-1:00, der begge er svake (ca. 21-28 dB). Når B's fele er inne, ligger A ca. 8-15 dB under.
+  - Bass 20-150 Hz ved bassbyttet: v4 -10,6 dB (begge basser summert, +1,4 dB, og opptil +2 dB
+    i overlappen). v5 -15,1 dB (+1,1 dB i 1/4 slag, ellers +0 dB).
+  - Sant toppnivå ved bassbyttet (±2 s): v4 -2,2 dBTP, v5 -4,8 dBTP. Hele overlappen i v5 maks
+    -1,6 dBTP. Hele filen -1,3 dBTP, -14,7 LUFS.
+
+Kompromisser:
+  - A's lyse felepart er ikke med lenger. A slutter med breakdown og rytmeloop.
+  - Rytmedelen høres 3 ganger (12 takter).
+  - B's første 4 takter høres med mellomtone -20 dB.
+  - Siste loop-takt har A's svakeste bass, så B's bass kommer inn ca. 6 dB sterkere enn den
+    halve takten rett før. Per takt er nivået likt (A ca. -15 til -19 dB, B ca. -15 til -17 dB).
+
+-----------------------------------------
+v6 (17.12.2026): bare rytme i overgangen, ingen strekk av Varden brenn
+-----------------------------------------
+Filer: mix_test_Trelur_og_langeleik_Varden_brenn_v6.wav (48 kHz / 16 bit) og .mp3 (320 kbps, 48 kHz).
+v1-v5 er beholdt. Lengde 3:26,7.
+
+Prinsipp:
+  - Ingen AI-stemseparering. Overgangen bruker bare deler av låtene som naturlig er rene rytmedeler,
+    pluss lineærfase EQ (bassbytte).
+  - Varden brenn spilles i sitt eget tempo (70,02 BPM) og strekkes aldri. Nynningen avslører
+    derfor ikke noe temposkifte. Det er Trelur's rytmeloop som får tempoøkningen (R3).
+  - Varden brenn kommer først inn når Trelur's fele er helt borte. Trelur spiller da bare rytme og bass.
+
+Slik ble rytmedelene funnet (kan gjøres automatisk for alle låtpar):
+  - Per takt på beat-griddet: harmonisk energi 300 Hz-4 kHz (HPSS, mål for fele/melodi/vokal),
+    perkussiv energi og bass (<200 Hz).
+  - En takt regnes som "bare rytme" når den harmoniske mellomtonen ligger minst ca. 8-10 dB under
+    låtens melodinivå, mens perkusjon og bass er til stede.
+  - Trelur: taktslag 180-196 (kilde 2:36,7-2:50,6): harmonisk mellomtone 27,6-31,2 dB mot 38-42 dB i
+    fele-delene, full bass.
+  - Varden brenn: første takt (taktslag 0-4) er tynnest (20,7 dB). Taktslag 16-20 (29,8 dB, sterk bass)
+    og 64-76 (27-32 dB) er også tynne. Fra taktslag 4 kommer fele/melodi (38-42 dB).
+
+Tidslinje (miks-tid):
+  0:00,00-0:55,58  Trelur alene, bit-eksakt (kilde 1:41,05-2:36,6). Breakdown med siste fele
+                   0:41,7-0:55,7, uten noe fra Varden brenn.
+  0:55,63-0:55,65  20 ms krysstoning fra original Trelur til R3-loopen, rett før taktslaget
+                   (i dette punktet er R3 lik originalen innenfor -92 dB).
+  0:55,66-1:23,28  Trelur's rytmeloop (taktslag 180-196) spilles 2 ganger. R3 øker tempoet
+                   fra 69,00 til 70,02 BPM over 8 takter (S-kurve). Loop-skjøt ved 1:09,53.
+  1:19,85-1:23,28  Trelur's fader trekkes ned 2,5 dB over 1 takt (headroom).
+  1:23,07          Varden brenn starter fra begynnelsen i eget tempo. Første taktslag kommer ved 1:23,30.
+                   Den er urørt bortsett fra at bassen (<200 Hz) er tatt ut.
+                   Plasseringen er justert +19 ms etter målte anslag.
+  1:23,28-1:36,99  3. loop-gang ved 70,02 BPM. Trelur's mellomtone og diskant tones ut (raised cosine).
+                   Ingen fele fra Trelur her, så Varden brenn's fele og diskant kolliderer ikke med noe.
+  1:31,85-1:33,56  Trelur's bass justeres slik at siste takt har samme nivå som Varden brenn's første bass-takt.
+  1:36,99          Bassbytte på Varden brenn's taktslag 16 (kilde 0:13,94) over 1/4 slag
+                   (1:36,88-1:37,10). Trelur er ferdig.
+  1:37,15-3:26,7   Varden brenn bit-eksakt (siste 0,5 s tones ut som før).
+
+Loop:
+  - Kilde Trelur 2:36,705-2:50,619 (156,7053-170,6191 s), taktslag 180-196 = 4 takter, 667 861 samples.
+    3 ganger totalt. Sample-eksakte repetisjoner før R3, 5 ms equal-power skjøter.
+  - R3: rubberband -3 (fine) --centre-focus, uten formant. Tidskart per taktslag. Målt timing mot
+    kartet: median 0,0 ms, maks 5,5 ms.
+
+Konverteringer: ingen. 48 kHz hele veien, 32-bit float internt, ingen resampling.
+Bare Trelur's loop er strukket. TPDF-dither bare på det behandlede partiet (0:55,5-1:37,2) og
+slutt-toningen. Ingen limiter eller komprimering.
+
+Målt (v5 mot v6):
+  - Diskant >4 kHz fra Varden brenn mens Trelur's fele spiller (0:41,7-0:55,7): v5 7,3 dB
+    (harmonisk del -3,1 dB), v6 ingen (Varden brenn er ikke inne).
+  - Mellomtone (harmonisk) innenfor 6 dB: v5 10,3 s, v6 2,0 s. Begge på melodinivå: v5 3,3 s, v6 0 s.
+    Når Varden brenn's fele er inne, ligger Trelur's harmoniske mellomtone ca. 20 dB under (15,7 mot 35,7 dB).
+  - Strekk av Varden brenn: ingen. Den har samme timing som originalen (avvik over 1 kHz -62 dB
+    før bassbyttet, skyldes bare bass-filteret). Bit-eksakt fra 1:37,15.
+  - Bass 20-150 Hz rundt bassbyttet: v5 +4,4 dB hopp fra siste halve takt til første. v6 +2,3 dB.
+    Per takt i v6: -15,8 dB (Trelur siste takt) mot -15,7 dB (Varden brenn første takt).
+  - Sant toppnivå: overgangen maks -1,4 dBTP, ved bassbyttet -2,2 dBTP. Hele filen -1,4 dBTP, -14,7 LUFS.
+
+Kompromisser:
+  - Varden brenn's intro har tynn bass etter første takt: taktslag 20-32 ligger rundt -29 til -31 dB.
+    Det er låtens eget arrangement. Bassen faller derfor tydelig 1 takt etter bassbyttet.
+  - Trelur's bass er løftet 2,4 dB (netto) i siste takt for å matche Varden brenn.
+  - Varden brenn's første 4 takter mangler bass (EQ).
+  - Trelur's rytmeloop er ikke helt uten tonalt innhold (ca. 10 dB under felen), og den høres 3 ganger.
+  - Overgangen er lang: ca. 8 takter med bare Trelur-rytme før Varden brenn kommer.
+
+-----------------------------------------
+v7 (17.12.2026): renere og kortere rytmeloop fra Trelur, nynningen fjernet fra overgangen
+-----------------------------------------
+Filer: mix_test_Trelur_og_langeleik_Varden_brenn_v7.wav (48 kHz / 16 bit) og .mp3 (320 kbps, 48 kHz).
+v1-v6 er beholdt. Lengde 3:33,7.
+
+Hva som kolliderte ved 1:29 i v6:
+  - Nynningen kom fra Trelur. Loopen i v6 (taktslag 180-196) har i de to første taktene (180-188)
+    en tydelig nynnet/sunget melodilinje rundt 220-265 Hz (A#3-C#4-C4), med overtoner oppover.
+  - I v6 startet tredje gjennomspilling av loopen ved 1:23,3, samtidig som Varden brenn kom inn.
+    Nynningen lå derfor på 1:24-1:30.
+  - Fela kom fra Varden brenn. Den blir sterk fra ca. 1:28 (B taktslag 5-6), med toner rundt B4/C5.
+  - Ved 1:29 var Trelur's nynning (200-1500 Hz, harmonisk) omtrent like sterk som Varden brenn's fele
+    (38,3 mot 38,4 dB i 1:26-1:33).
+  - Nynningen lå under 300 Hz. Derfor fanget ikke målingen fra v6 den, som bare så på 300 Hz-4 kHz.
+
+Valg av loop (automatisk, loop_detect.py):
+  - Per taktslag på beat-griddet måles tre ting:
+    1. tonalitet: harmonisk minus perkussiv energi 200-1500 Hz (HPSS). Over +6 dB betyr nynning/tone.
+    2. harmonisk energi 1,5-4 kHz og over 4 kHz, sammenlignet med låtens melodinivå. Dette fanger fele/melodi.
+    3. om rytme/bass er til stede.
+  - Kandidater er frase-justerte segmenter på 4 takter (16 taktslag), deretter 2 takter (8 taktslag).
+    Et segment er rent bare hvis ingen taktslag er tonale.
+    Lengste rene lengde vinner. Ved lik lengde velges segmentet med lavest melodisk nivå.
+  - Trelur: ingen 4-takters frase er ren. 180-196 har 8 tonale taktslag (nynningen).
+    Valgt: 2 takter, taktslag 188-196 (kilde 2:43,66-2:50,62), 0 tonale taktslag.
+  - Varden brenn: ingen ren 2-4 takters frase. Den brukes ikke som loop.
+
+Tidslinje (miks-tid):
+  0:00,00-1:02,53  Trelur alene, bit-eksakt (kilde 1:41,05-2:43,6). Inkluderer Trelur's egen nynning
+                   i taktslag 180-188 (0:55,7-1:02,6), mens Trelur er alene.
+  1:02,58-1:02,60  20 ms krysstoning fra original Trelur til R3-loopen.
+  1:02,61-1:30,24  Trelur's rytmeloop (taktslag 188-196, 2 takter) gjentas. R3 øker tempoet fra
+                   69,00 til 70,02 BPM over 8 takter (4 gjennomspillinger, ferdig før Varden brenn kommer inn).
+                   Trelur's fader trekkes ned 2,5 dB over siste takt før Varden brenn.
+  1:30,02          Varden brenn starter fra begynnelsen i eget tempo (+19 ms justering som i v6).
+                   Bassen (<200 Hz) er tatt ut til bassbyttet.
+  1:32,83-1:33,68  Trelur's mellomtone og diskant (>200 Hz) kuttes raskt og er borte på Varden brenn's
+                   taktslag 4, før første meloditone (taktslag 5, ca. 1:34,5). Bare Trelur's kick/bass er igjen.
+  1:38,80-1:40,52  Trelur's bass justeres i nivå mot Varden brenn's første bass-takt.
+  1:43,95          Bassbytte på Varden brenn's taktslag 16 over 1/4 slag. Trelur er ferdig.
+  1:44,11-3:33,7   Varden brenn bit-eksakt (siste 0,5 s tones ut).
+
+Loop-skjøter: 1:09,56, 1:16,49, 1:23,38, 1:30,24, 1:37,09. 5 ms equal-power. Loopen høres 7 ganger.
+R3: rubberband -3 --centre-focus, tidskart per taktslag, bare på Trelur-loopen.
+Konverteringer: ingen. 48 kHz, 32-bit float internt. Ingen limiter eller komprimering.
+TPDF-dither bare på det behandlede partiet og slutt-toningen.
+
+Målt (v6 mot v7), samme musikalske punkt (Varden brenn's melodidel, fra 4,5 s etter at den kommer inn):
+  - Trelur harmonisk 200-1500 Hz mot Varden brenn: v6 36,0 mot 39,7 dB (3,7 dB under),
+    v7 18,0 mot 39,7 dB (21,7 dB under).
+  - Trelur harmonisk 300-4 kHz mot Varden brenn: v6 18,9 mot 39,6 dB, v7 -0,2 mot 39,6 dB.
+  - Harmonisk 200-1500 Hz, fra Varden brenn's taktslag 4 til bassbyttet: Trelur innenfor 6 dB av
+    Varden brenn i v6 3,1 s, i v7 0,0 s. Median Trelur minus Varden brenn: v6 -16,3 dB, v7 -25,1 dB.
+  - Mellomtone 300-4 kHz innenfor 6 dB: v6 2,0 s, v7 0,8 s.
+  - Varden brenn er ikke strukket. Avvik mot original over 1 kHz før bassbyttet: -62 dB.
+  - Bass rundt bassbyttet: hopp fra siste halve takt til første, v6 +2,3 dB, v7 +2,7 dB.
+  - Sant toppnivå: hele filen -2,1 dBTP, -14,8 LUFS.
+
+Kompromisser:
+  - Bare 2 takter kunne brukes som loop, så loopen gjentas 7 ganger. Overgangen blir lengre (3:33,7).
+  - Trelur's nynning i taktslag 180-188 høres fortsatt, men bare mens Trelur er alene (0:55,7-1:02,6).
+  - Etter kuttet ved 1:33,7 er Trelur bare kick/bass til bassbyttet. Hi-hats og perkusjon over 200 Hz forsvinner.
+  - Varden brenn's bass faller i takten etter bassbyttet, som i v6. Det er låtens eget arrangement.

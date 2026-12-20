@@ -1,0 +1,340 @@
+import Foundation
+
+public struct PlanError: Error, CustomStringConvertible, Sendable {
+    public var message: String
+    public init(_ message: String) { self.message = message }
+    public var description: String { message }
+}
+
+/// 16-bit stereo samples at the file's native rate. Mono sources are duplicated.
+/// These integers are what "bit-exact" compares against.
+public struct SongAudio: Sendable {
+    public var sampleRate: Double
+    public var left: [Int16]
+    public var right: [Int16]
+
+    public var frameCount: Int { left.count }
+
+    public init(sampleRate: Double, left: [Int16], right: [Int16]) {
+        self.sampleRate = sampleRate
+        self.left = left
+        self.right = right
+    }
+
+    public func mono() -> [Double] {
+        var out = [Double](repeating: 0, count: left.count)
+        for i in 0..<left.count {
+            let l = Double(left[i]) / 32768.0
+            let r = i < right.count ? Double(right[i]) / 32768.0 : l
+            out[i] = 0.5 * (l + r)
+        }
+        return out
+    }
+}
+
+/// Per-beat Apple SoundAnalysis confidence scores (0...1).
+public struct BeatSoundScore: Sendable, Equatable {
+    public var vocal: Double
+    public var melodic: Double
+
+    public init(vocal: Double = 0, melodic: Double = 0) {
+        self.vocal = vocal
+        self.melodic = melodic
+    }
+
+    public var presence: Double { max(vocal, melodic) }
+}
+
+public struct SongAnalysis: Sendable {
+    public var grid: BeatGrid
+    public var measurements: [BeatMeasurement]
+    /// Optional per-beat Apple SoundAnalysis scores (persisted in BMA2 cache; empty for BMA1).
+    public var soundScores: [Int: BeatSoundScore]
+
+    public init(
+        grid: BeatGrid,
+        measurements: [BeatMeasurement],
+        soundScores: [Int: BeatSoundScore] = [:]
+    ) {
+        self.grid = grid
+        self.measurements = measurements
+        self.soundScores = soundScores
+    }
+
+    public func classified(_ thresholds: ClassificationThresholds) -> [ClassifiedBeat] {
+        BeatClassifier.classify(measurements, thresholds: thresholds)
+    }
+}
+
+public struct TransitionParameters: Sendable, Equatable, Codable {
+    /// 1, 2 or 4. Nil keeps the automatic choice (4 bars, else 2).
+    public var loopBars: Int?
+    /// Beat index where the loop starts. Nil keeps the automatic pick.
+    public var loopStartBeat: Int?
+    public var tonalityDB: Double
+    public var melodicMarginDB: Double
+    public var highMarginDB: Double
+    public var rampBars: Int
+    public var bEntryBeat: Int
+    /// Beat of B where A's mids and highs have finished fading. Nil uses the beat before B's first melody.
+    public var aCutFinishBeat: Int?
+    /// Downbeat of B where the bass swaps. Nil picks an early downbeat whose bass beats align with A's loop.
+    public var bassSwapBeat: Int?
+    public var lowHz: Double
+    public var highHz: Double
+    public var aFaderDB: Double
+    public var bGainDB: Double
+    public var ceilingDBTP: Double
+    /// Fine-tuning offset (in beats, -8...+16) for melodic-clash Echo-Out release point relative to tB0.
+    public var echoCutOffsetBeats: Double
+    /// Per-transition teaser override. nil = Auto, true = Av (no DrumTease / SynthTease / BrightTeaser).
+    public var teaserDisabled: Bool?
+    /// Optional 64-bit native-rate LR24 low-pass (~300 Hz) applied only to A's looped portion.
+    public var aLoopLowpass: Bool?
+    /// Optional 4-stem mute mask applied to outgoing song A during the transition zone (nil = all stems on).
+    public var aTransitionStems: StemMask?
+    /// Optional 4-stem mute mask applied to incoming song B during the transition zone (nil = all stems on).
+    public var bTransitionStems: StemMask?
+
+    public init(
+        loopBars: Int? = nil,
+        loopStartBeat: Int? = nil,
+        tonalityDB: Double = 6,
+        melodicMarginDB: Double = 8,
+        highMarginDB: Double = 12,
+        rampBars: Int = 8,
+        bEntryBeat: Int = 0,
+        aCutFinishBeat: Int? = nil,
+        bassSwapBeat: Int? = nil,
+        lowHz: Double = 200,
+        highHz: Double = 4000,
+        aFaderDB: Double = 0.0,
+        bGainDB: Double = 0,
+        ceilingDBTP: Double = -1,
+        echoCutOffsetBeats: Double = 0.0,
+        teaserDisabled: Bool? = nil,
+        aLoopLowpass: Bool? = nil,
+        aTransitionStems: StemMask? = nil,
+        bTransitionStems: StemMask? = nil
+    ) {
+        self.loopBars = loopBars
+        self.loopStartBeat = loopStartBeat
+        self.tonalityDB = tonalityDB
+        self.melodicMarginDB = melodicMarginDB
+        self.highMarginDB = highMarginDB
+        self.rampBars = rampBars
+        self.bEntryBeat = bEntryBeat
+        self.aCutFinishBeat = aCutFinishBeat
+        self.bassSwapBeat = bassSwapBeat
+        self.lowHz = lowHz
+        self.highHz = highHz
+        self.aFaderDB = aFaderDB
+        self.bGainDB = bGainDB
+        self.ceilingDBTP = ceilingDBTP
+        self.echoCutOffsetBeats = echoCutOffsetBeats
+        self.teaserDisabled = teaserDisabled
+        self.aLoopLowpass = aLoopLowpass
+        self.aTransitionStems = aTransitionStems
+        self.bTransitionStems = bTransitionStems
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case loopBars, loopStartBeat, tonalityDB, melodicMarginDB, highMarginDB
+        case rampBars, bEntryBeat, aCutFinishBeat, bassSwapBeat
+        case lowHz, highHz, aFaderDB, bGainDB, ceilingDBTP, echoCutOffsetBeats, teaserDisabled, aLoopLowpass
+        case aTransitionStems, bTransitionStems
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.loopBars = try c.decodeIfPresent(Int.self, forKey: .loopBars)
+        self.loopStartBeat = try c.decodeIfPresent(Int.self, forKey: .loopStartBeat)
+        self.tonalityDB = try c.decodeIfPresent(Double.self, forKey: .tonalityDB) ?? 6
+        self.melodicMarginDB = try c.decodeIfPresent(Double.self, forKey: .melodicMarginDB) ?? 8
+        self.highMarginDB = try c.decodeIfPresent(Double.self, forKey: .highMarginDB) ?? 12
+        self.rampBars = try c.decodeIfPresent(Int.self, forKey: .rampBars) ?? 8
+        self.bEntryBeat = try c.decodeIfPresent(Int.self, forKey: .bEntryBeat) ?? 0
+        self.aCutFinishBeat = try c.decodeIfPresent(Int.self, forKey: .aCutFinishBeat)
+        self.bassSwapBeat = try c.decodeIfPresent(Int.self, forKey: .bassSwapBeat)
+        self.lowHz = try c.decodeIfPresent(Double.self, forKey: .lowHz) ?? 200
+        self.highHz = try c.decodeIfPresent(Double.self, forKey: .highHz) ?? 4000
+        self.aFaderDB = try c.decodeIfPresent(Double.self, forKey: .aFaderDB) ?? 0.0
+        self.bGainDB = try c.decodeIfPresent(Double.self, forKey: .bGainDB) ?? 0
+        self.ceilingDBTP = try c.decodeIfPresent(Double.self, forKey: .ceilingDBTP) ?? -1
+        self.echoCutOffsetBeats = try c.decodeIfPresent(Double.self, forKey: .echoCutOffsetBeats) ?? 0.0
+        self.teaserDisabled = try c.decodeIfPresent(Bool.self, forKey: .teaserDisabled)
+        self.aLoopLowpass = try c.decodeIfPresent(Bool.self, forKey: .aLoopLowpass)
+        self.aTransitionStems = try c.decodeIfPresent(StemMask.self, forKey: .aTransitionStems)
+        self.bTransitionStems = try c.decodeIfPresent(StemMask.self, forKey: .bTransitionStems)
+    }
+
+    public static let v7 = TransitionParameters()
+
+    public var thresholds: ClassificationThresholds {
+        ClassificationThresholds(
+            tonalityDB: tonalityDB,
+            melodicMarginDB: melodicMarginDB,
+            highMarginDB: highMarginDB
+        )
+    }
+}
+
+/// Adaptive vocal-clash guard: when both A's loop and B's intro have active vocals during
+/// A's vocal fade-out window, holds B's mid/vocal band hidden until A's voice has faded down,
+/// then reveals B's mid band smoothly while keeping B's highs, DrumTease, and A's bass steady.
+public struct VocalGuard: Sendable, Equatable {
+    public var bMidRevealStartBeat: Int
+    public var bMidRevealEndBeat: Int
+    public var bFirstVocalBeat: Int
+    public var aLoopMaxVocal: Double
+    public var bIntroMaxVocal: Double
+
+    public init(
+        bMidRevealStartBeat: Int,
+        bMidRevealEndBeat: Int,
+        bFirstVocalBeat: Int,
+        aLoopMaxVocal: Double,
+        bIntroMaxVocal: Double
+    ) {
+        self.bMidRevealStartBeat = bMidRevealStartBeat
+        self.bMidRevealEndBeat = bMidRevealEndBeat
+        self.bFirstVocalBeat = bFirstVocalBeat
+        self.aLoopMaxVocal = aLoopMaxVocal
+        self.bIntroMaxVocal = bIntroMaxVocal
+    }
+}
+
+public struct TransitionPlan: Sendable {
+    public var loop: LoopPick?
+    public var rampBeats: Int
+    public var entryBeat: Int
+    public var cutStartBeat: Int
+    public var cutEndBeat: Int
+    public var swapBeat: Int
+    public var swapCompromised: Bool
+    /// Automatic phrase-end cutoff downbeat of B (nil when no phrase-end cutoff is active).
+    public var phraseCutoffBeat: Int?
+    /// Adaptive vocal-clash guard (nil when A and B do not have overlapping vocals).
+    public var vocalGuard: VocalGuard?
+    /// Adaptive on-beat melodic-clash cut: when both A's loop and B's opening carry strong
+    /// non-vocal melodies, cut A's mids/highs crisply on tB0 and bring B's mids/highs in on tB0.
+    public var melodicClashCut: Bool
+    public var warnings: [String]
+    public var refused: Bool
+    public var refusal: String?
+
+    public init(
+        loop: LoopPick?,
+        rampBeats: Int,
+        entryBeat: Int,
+        cutStartBeat: Int,
+        cutEndBeat: Int,
+        swapBeat: Int,
+        swapCompromised: Bool,
+        phraseCutoffBeat: Int? = nil,
+        vocalGuard: VocalGuard? = nil,
+        melodicClashCut: Bool = false,
+        warnings: [String],
+        refused: Bool,
+        refusal: String?
+    ) {
+        self.loop = loop
+        self.rampBeats = rampBeats
+        self.entryBeat = entryBeat
+        self.cutStartBeat = cutStartBeat
+        self.cutEndBeat = cutEndBeat
+        self.swapBeat = swapBeat
+        self.swapCompromised = swapCompromised
+        self.phraseCutoffBeat = phraseCutoffBeat
+        self.vocalGuard = vocalGuard
+        self.melodicClashCut = melodicClashCut
+        self.warnings = warnings
+        self.refused = refused
+        self.refusal = refusal
+    }
+}
+
+public struct TransitionTimeline: Sendable {
+    public var loopStart: Double
+    public var loopLength: Double
+    public var bEntry: Double
+    public var rampEnd: Double
+    public var cutStart: Double
+    public var cutEnd: Double
+    public var swap: Double
+    public var exactUntil: Double
+    public var exactBFrom: Double
+    public var windowStart: Double
+    public var windowEnd: Double
+
+    public init(
+        loopStart: Double,
+        loopLength: Double,
+        bEntry: Double,
+        rampEnd: Double,
+        cutStart: Double,
+        cutEnd: Double,
+        swap: Double,
+        exactUntil: Double,
+        exactBFrom: Double,
+        windowStart: Double,
+        windowEnd: Double
+    ) {
+        self.loopStart = loopStart
+        self.loopLength = loopLength
+        self.bEntry = bEntry
+        self.rampEnd = rampEnd
+        self.cutStart = cutStart
+        self.cutEnd = cutEnd
+        self.swap = swap
+        self.exactUntil = exactUntil
+        self.exactBFrom = exactBFrom
+        self.windowStart = windowStart
+        self.windowEnd = windowEnd
+    }
+}
+
+public struct RenderedSpan: Sendable {
+    public var left: [Int16]
+    public var right: [Int16]
+    public var sampleRate: Double
+    /// Source frame of A stored in `left[0]`. Earlier frames are a raw copy the caller writes itself.
+    public var aSourceStart: Int
+    /// Timeline length from the requested start through the B handoff, in frames.
+    public var timelineFrames: Int
+    /// Timeline index where the raw copy of A ends and dither begins.
+    public var aExactUntil: Int
+    /// Timeline index where B is raw again. Equal to `timelineFrames` for a span that stops at the handoff.
+    public var bExactFrom: Int
+    /// Frame of B that continues the mix after this span.
+    public var bHandoffSource: Int
+    public var bShiftSamples: Int
+    public var measurements: MixMeasurements
+    public var warnings: [String]
+
+    public init(
+        left: [Int16],
+        right: [Int16],
+        sampleRate: Double,
+        aSourceStart: Int,
+        timelineFrames: Int,
+        aExactUntil: Int,
+        bExactFrom: Int,
+        bHandoffSource: Int,
+        bShiftSamples: Int,
+        measurements: MixMeasurements,
+        warnings: [String]
+    ) {
+        self.left = left
+        self.right = right
+        self.sampleRate = sampleRate
+        self.aSourceStart = aSourceStart
+        self.timelineFrames = timelineFrames
+        self.aExactUntil = aExactUntil
+        self.bExactFrom = bExactFrom
+        self.bHandoffSource = bHandoffSource
+        self.bShiftSamples = bShiftSamples
+        self.measurements = measurements
+        self.warnings = warnings
+    }
+}

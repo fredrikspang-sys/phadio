@@ -1,0 +1,24 @@
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+.DS_Store
+
+# Build artifacts, packaged apps & local backups
+dist/
+backups/
+/Beatmatch/
+
+# Local session state, caches & media
+session.json
+beatCache-safetodelete/
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.stems
+*.mlmodelc
+*.mlpackage
+*.bma
+*.wfp
+*.rgb

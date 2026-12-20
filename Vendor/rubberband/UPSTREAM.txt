@@ -1,0 +1,18 @@
+Rubber Band Library 4.0.0
+https://breakfastquay.com/rubberband/
+https://github.com/breakfastquay/rubberband/releases/tag/v4.0.0
+
+License: GPL-2.0-or-later. The full text is COPYING in this directory.
+Copyright 2007-2024 Particular Programs Ltd.
+
+This tree is the upstream sources the single-file build needs:
+single/RubberBandSingle.cpp includes the library .cpp files under src/.
+That file selects the build:
+
+- USE_BQRESAMPLER, the built-in resampler. libsamplerate is not used.
+- HAVE_VDSP on Apple, so the FFT is Accelerate. Link the Accelerate framework.
+- USE_BUILTIN_FFT on every other platform. FFTW, SLEEF, IPP, and KissFFT are not used.
+- No libsndfile, no Speex, no pthread pool (NO_THREADING).
+
+R3 is compiled in (src/finer/R3Stretcher.cpp). Beatmatch asks for it with
+OptionEngineFiner and refuses to stretch if getEngineVersion() is below 3.

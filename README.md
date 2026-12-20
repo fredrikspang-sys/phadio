@@ -1,0 +1,114 @@
+# Beatmatch
+
+> **⚠️ Experimental Beta — Use at Your Own Risk**
+>
+> Beatmatch is early-stage experimental DJ & mix-preparation software for macOS (Apple Silicon). Features, DSP pipelines, session formats, and UI layouts are under active development. **Always keep backups of your audio library and test thoroughly before relying on it for a live set or final master.**
+
+Native macOS pro-audio DJ workbench and automated transition studio built in pure Swift, SwiftUI, Metal, Accelerate/vDSP, CoreAudio, CoreMIDI, and CoreML — designed from the ground up for **Apple Silicon**.
+
+---
+
+## Powered by Apple Silicon, Neural Engine & Apple AI
+
+Beatmatch runs **100% locally on your Mac** with zero cloud subscriptions, zero external Python runtime, and hardware-accelerated Apple frameworks throughout the audio and ML pipeline:
+
+- **Apple Neural Engine + Metal GPU 4-Stem Separation (`CoreML` + `HTDemucs v4`)**
+  - On-demand, offline separation into **Drums**, **Bass**, **Vocals**, and **Other** using `computeUnits = .all` (Apple Neural Engine + Metal GPU).
+  - Runs at **~7.5× realtime on Apple M2** (a full 4:33 48 kHz track separates in ~36 seconds).
+  - Bit-exact `.stems` disk cache reloads separated tracks in **~127 ms** on subsequent loads.
+  - **100% bit-exact original audio** when all four stems are active (zero unnecessary DSP coloration, 64-bit summation, ~5 ms click-free de-click ramps on mute/solo with no locks or allocations on the audio thread).
+- **Apple AI & On-Device ML Stack**
+  - **`SoundAnalysis`**: Local musical/vocal and phrase texture scanning.
+  - **`CreateML`**: On-device training of personal track intensity curves from your own taste.
+  - **`FoundationModels`**: On-device Apple Intelligence mix assistant (when available on macOS).
+- **Native macOS Pro-Audio Engine**
+  - **64-bit `Double` `Accelerate` / `vDSP`** DSP pipeline, zero-phase Butterworth crossover filters, true-peak metering, and multi-resolution 3-band RGB waveform pyramids.
+  - **`Metal`-backed `Canvas`** waveforms and responsive real-time metering.
+  - **`CoreAudio`** dual-output routing (independent Master + isolated Headphone Cue bus).
+  - **Native `CoreMIDI`** controller support with instant **MIDI Learn**.
+  - **Rubber Band Library 4.0.0 (R3 Finer Engine)** compiled directly into the binary — no Homebrew or external dynamic libraries required.
+
+---
+
+## Screenshots
+
+### Prepare Mode — Automated Transitions, Intensity Curve & Stem-Assisted Blends
+![Beatmatch Prepare Mode](docs/screenshots/prepare.png)
+
+### Live DJ Mode — Dual Decks, CoreML Stems, EQ Kill, Hot Cues & CoreMIDI
+![Beatmatch Live DJ Mode](docs/screenshots/live.png)
+
+---
+
+## Key Features
+
+### Prepare Mode
+- **Automated Beatgrid, Downbeat & Phrase/Loop Detection**: Finds clean rhythmic loops and aligns transitions to the integer sample.
+- **Rubber Band R3 Time-Stretching**: Highest-quality R3 finer engine with 64-bit float internal headroom and −1 dBTP true-peak protection.
+- **Stem-Assisted Transitions (CoreML)**: Optionally separate Track A and/or Track B and toggle/solo individual stems (*Drums, Bass, Vocals, Other*) across the transition zone — consistent across both preview playback and final export.
+- **Intensity Curve & Personal Trainer**: Visualize set energy arc and train a local CreateML intensity model.
+- **Lossless WAV Export**: Export full continuous playlists or individual transition excerpts while keeping untouched track regions bit-exact.
+
+### Live DJ Mode
+- **Dual Decks (A & B)** with 3-band RGB waveforms, beat-phase alignment indicator (`LOCKED` within ±0.03 beats), spinning jog platter (33⅓ RPM drag-scrub), and momentary pitch-bend (±3%).
+- **Live 4-Stem Controls per Deck**: On-demand `Split stems` button with progress %, per-stem Mute and `Option+Click` Solo.
+- **3-Band EQ + Instant EQ Kill (`K`)**: Kill Low/Mid/High bands without moving rotary knob positions.
+- **18-Segment Peak-Hold VU Meters** with clickable `CLIP` LEDs on Deck A, Deck B, and Master.
+- **4 Color-Coded Hot Cue Pads** per deck (persisted in session state and drawn on the waveform) plus playlist BPM `%` compatibility badges.
+- **Lossless 24-bit Live Master Recorder**: Record directly from the Master bus to native-rate 24-bit PCM WAV in `~/Music/Beatmatch-opptak/`.
+- **Native CoreMIDI** with MIDI Learn popover.
+- **Instant Bilingual UI (`NO | EN`)**: Switch between Norwegian and English live from the top bar or menu bar without restarting.
+
+---
+
+## Building from Source
+
+### Requirements
+- **macOS 14.0+** on **Apple Silicon** (M1 / M2 / M3 / M4 recommended for Neural Engine & Metal acceleration)
+- **Xcode** or **Xcode Command Line Tools** (`xcode-select --install`) — no Homebrew or Python required
+
+### Build & Package
+```bash
+# Build release binary
+swift build -c release --product Beatmatch
+
+# Or build a self-contained macOS .app bundle in dist/Beatmatch.app
+./scripts/build_app.sh
+```
+
+### Run Unit Tests
+```bash
+swift test
+```
+
+---
+
+## Optional: Installing the CoreML 4-Stem Model (`HTDemucs_CoreML`)
+
+Stem separation is **completely optional** — Beatmatch builds and runs without it. To enable on-demand Neural Engine 4-stem separation:
+
+1. Obtain the MIT-licensed CoreML conversion of Meta's HTDemucs v4 from HuggingFace: [`dexxdean/htdemucs-coreml`](https://huggingface.co/dexxdean/htdemucs-coreml) (`HTDemucs_CoreML.mlpackage` or compiled `.mlmodelc`).
+2. If you downloaded an `.mlpackage`, compile it once with Xcode's `coremlc`:
+   ```bash
+   xcrun coremlc compile HTDemucs_CoreML.mlpackage \
+     "$HOME/Library/Application Support/Beatmatch/models/"
+   ```
+3. Verify the compiled bundle exists at:
+   ```
+   ~/Library/Application Support/Beatmatch/models/HTDemucs_CoreML.mlmodelc
+   ```
+
+Once placed there, clicking **Split stems** / **Del stems** on any deck or transition will automatically run CoreML on Apple Neural Engine + Metal GPU and cache the stems locally.
+
+---
+
+## Third-Party Attribution
+
+- **Rubber Band Library 4.0.0** — Copyright © 2007–2024 Particular Programs Ltd., licensed under **GPL-2.0-or-later** (see `Vendor/rubberband/COPYING` and `Vendor/rubberband/UPSTREAM.txt`).
+- **HTDemucs v4** (optional external CoreML model) — Meta Research, **MIT License**; CoreML export via `dexxdean/htdemucs-coreml`.
+
+---
+
+## Disclaimer
+
+This software is provided as an **experimental beta**, **"as is"**, without warranty of any kind. Use at your own risk.
