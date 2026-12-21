@@ -197,6 +197,7 @@ final class PlaylistModel: ObservableObject {
     @Published var stemCacheVersion: Int = 0
     private var stemCacheStatusMemo: [String: Bool] = [:]
     private var stemCacheMemoVersion: Int = -1
+    private var loopEarCheckWorkItem: DispatchWorkItem?
     @Published var busyKind = ""
     var busy: Bool { busyCount > 0 }
     enum InspectorTab: String, CaseIterable, Identifiable {
@@ -607,18 +608,26 @@ final class PlaylistModel: ObservableObject {
     }
 
     func stepLoopStart(from: SongItem, to: SongItem, byBeats delta: Int) {
+        let current = settings(from: from, to: to)
+        let currentPlan = plan(from: from, to: to)
+        let baseStart = current.loopStartBeat ?? currentPlan?.loop?.startBeat ?? 0
+        setLoopStartBeat(from: from, to: to, beat: baseStart + delta)
+    }
+
+    func setLoopStartBeat(from: SongItem, to: SongItem, beat rawBeat: Int) {
         guard let aAnalysis = from.analysis else { return }
         recordUndo(from: from, to: to)
         abAutoCompare = false
         let key = pairKey(from, to)
         var current = parameters[key] ?? .v7
         let currentPlan = plan(from: from, to: to)
-        let baseStart = current.loopStartBeat ?? currentPlan?.loop?.startBeat ?? 0
-        let loopBeats = (current.loopBars ?? currentPlan?.loop?.bars ?? 2) * 4
+        let loopBeats = current.loopLengthBeats
+            ?? currentPlan?.loop?.lengthBeats
+            ?? ((current.loopBars ?? 2) * 4)
         let durBeats = Int(floor((Double(from.audio.frameCount) / max(1, from.audio.sampleRate) - aAnalysis.grid.c0) / max(1e-6, aAnalysis.grid.period)))
         let gridMax = max(aAnalysis.grid.indices.max() ?? 0, durBeats)
         let maxBeat = max(0, gridMax - loopBeats)
-        var stepped = max(0, min(maxBeat, baseStart + delta))
+        var stepped = max(0, min(maxBeat, rawBeat))
         while stepped > 0 && Int(((aAnalysis.grid.time(stepped) + Double(loopBeats) * aAnalysis.grid.period) * from.audio.sampleRate).rounded()) > from.audio.frameCount {
             stepped -= 1
         }
@@ -627,6 +636,115 @@ final class PlaylistModel: ObservableObject {
         measurements[key] = nil
         renderWarnings[key] = nil
         saveSession()
+        refreshBriefs()
+        scheduleLoopEarCheck(from: from, to: to)
+    }
+
+    func stepLoopLength(from: SongItem, to: SongItem, byBeats delta: Int) {
+        let current = settings(from: from, to: to)
+        let currentPlan = plan(from: from, to: to)
+        let baseLen = current.loopLengthBeats
+            ?? currentPlan?.loop?.lengthBeats
+            ?? ((current.loopBars ?? 2) * 4)
+        setLoopLengthBeats(from: from, to: to, beats: baseLen + delta)
+    }
+
+    func setLoopLengthBeats(from: SongItem, to: SongItem, beats rawBeats: Int) {
+        guard let aAnalysis = from.analysis else { return }
+        recordUndo(from: from, to: to)
+        abAutoCompare = false
+        let key = pairKey(from, to)
+        var current = parameters[key] ?? .v7
+        let currentPlan = plan(from: from, to: to)
+        let startBeat = current.loopStartBeat ?? currentPlan?.loop?.startBeat ?? 0
+        var target = min(32, max(2, rawBeats))
+        while target > 2 && Int(((aAnalysis.grid.time(startBeat) + Double(target) * aAnalysis.grid.period) * from.audio.sampleRate).rounded()) > from.audio.frameCount {
+            target -= 1
+        }
+        current.loopLengthBeats = target
+        if target % 4 == 0, [1, 2, 4].contains(target / 4) {
+            current.loopBars = target / 4
+        } else {
+            current.loopBars = nil
+        }
+        parameters[key] = current
+        measurements[key] = nil
+        renderWarnings[key] = nil
+        saveSession()
+        refreshBriefs()
+        scheduleLoopEarCheck(from: from, to: to)
+    }
+
+    func stepLoopStartTrim(from: SongItem, to: SongItem, byMs deltaMs: Double) {
+        recordUndo(from: from, to: to)
+        abAutoCompare = false
+        let key = pairKey(from, to)
+        var current = parameters[key] ?? .v7
+        let raw = (current.loopStartTrimMs ?? 0) + deltaMs
+        let clamped = (min(500.0, max(-500.0, raw)) * 10).rounded() / 10
+        current.loopStartTrimMs = abs(clamped) < 0.05 ? nil : clamped
+        parameters[key] = current
+        measurements[key] = nil
+        renderWarnings[key] = nil
+        saveSession()
+        refreshBriefs()
+        scheduleLoopEarCheck(from: from, to: to)
+    }
+
+    func stepLoopEndTrim(from: SongItem, to: SongItem, byMs deltaMs: Double) {
+        recordUndo(from: from, to: to)
+        abAutoCompare = false
+        let key = pairKey(from, to)
+        var current = parameters[key] ?? .v7
+        let raw = (current.loopEndTrimMs ?? 0) + deltaMs
+        let clamped = (min(500.0, max(-500.0, raw)) * 10).rounded() / 10
+        current.loopEndTrimMs = abs(clamped) < 0.05 ? nil : clamped
+        parameters[key] = current
+        measurements[key] = nil
+        renderWarnings[key] = nil
+        saveSession()
+        refreshBriefs()
+        scheduleLoopEarCheck(from: from, to: to)
+    }
+
+    func resetLoop(from: SongItem, to: SongItem) {
+        let key = pairKey(from, to)
+        var current = parameters[key] ?? .v7
+        guard current.hasLoopOverride else { return }
+        recordUndo(from: from, to: to)
+        abAutoCompare = false
+        current.resetLoopOverrides()
+        parameters[key] = current
+        measurements[key] = nil
+        renderWarnings[key] = nil
+        saveSession()
+        refreshBriefs()
+        status = L("Sløyfe nullstilt til Auto.", "Loop reset to Auto.")
+        scheduleLoopEarCheck(from: from, to: to)
+    }
+
+    /// When preview playback is actively running, re-audition starting 1 bar before the updated loop
+    /// after a brief debounce so rapid nudges stay snappy without stacking renders.
+    func scheduleLoopEarCheck(from: SongItem, to: SongItem) {
+        loopEarCheckWorkItem?.cancel()
+        loopEarCheckWorkItem = nil
+        guard playing, !playbackPaused, soloSongID == nil else { return }
+        let fromID = from.id
+        let toID = to.id
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.playing, !self.playbackPaused, self.soloSongID == nil else { return }
+                guard let f = self.songs.first(where: { $0.id == fromID }),
+                      let t = self.songs.first(where: { $0.id == toID }) else { return }
+                guard let tl = self.timeline(from: f, to: t),
+                      let grid = f.analysis?.grid else { return }
+                let barSec = max(0.25, 4.0 * grid.period)
+                let startAt = max(0, tl.loopStart - barSec)
+                self.playShown(from: f, to: t, at: startAt)
+            }
+        }
+        loopEarCheckWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
     }
 
     func stepBEntry(from: SongItem, to: SongItem, byBeats delta: Int) {

@@ -7,6 +7,8 @@ final class TimelineViewState: ObservableObject {
         case pan(Double)
         case marker(String)
         case loopBox(startBeat: Int, dragStartTime: Double)
+        case loopStartEdge(origBeat: Int)
+        case loopEndEdge(origLengthBeats: Int)
         case label(UUID, Double)
         case playhead
     }
@@ -15,6 +17,7 @@ final class TimelineViewState: ObservableObject {
     @Published var origin: Double?
     @Published var drag: Drag?
     @Published var previewLoopBeat: Int?
+    @Published var previewLoopLengthBeats: Int?
     @Published var labelSong: UUID?
     @Published var labelLo: Double?
     @Published var labelHi: Double?
@@ -95,9 +98,195 @@ struct TimelinePane: View {
                         barSeconds: barSeconds ?? 0
                     )
                 }
+            loopFineTuneBar
             legend
             labelEditor
         }
+    }
+
+    @ViewBuilder
+    private var loopFineTuneBar: some View {
+        let settings = model.settings(from: from, to: to)
+        let planned = model.plan(from: from, to: to)
+        let tl = model.timeline(from: from, to: to)
+        let grid = from.analysis?.grid
+        let startBeat = settings.loopStartBeat ?? planned?.loop?.startBeat
+        let lengthBeats = settings.loopLengthBeats ?? planned?.loop?.lengthBeats ?? ((settings.loopBars ?? 2) * 4)
+        let startTrim = settings.loopStartTrimMs ?? 0
+        let endTrim = settings.loopEndTrimMs ?? 0
+        let startClock: String = {
+            let secs = tl?.loopStart ?? (startBeat.flatMap { b in grid?.time(b) } ?? 0)
+            let whole = max(0, Int(secs.rounded()))
+            return String(format: "%d:%02d", whole / 60, whole % 60)
+        }()
+        let lengthLabel: String = {
+            if lengthBeats % 4 == 0 {
+                let b = lengthBeats / 4
+                let unit = b == 1 ? lang.t("takt", "bar") : lang.t("takter", "bars")
+                return "\(b) \(unit) (\(lengthBeats)b)"
+            }
+            return lang.t("\(lengthBeats) slag", "\(lengthBeats) beats")
+        }()
+        let hasOverride = settings.hasLoopOverride
+        let canEdit = from.analysis != nil
+
+        HStack(spacing: 8) {
+            // Start group
+            HStack(spacing: 3) {
+                Text(lang.t("Sløyfestart", "Loop Start"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                fineNudgeButton("«", help: lang.t("Flytt sløyfestart -1 takt (-4 slag)", "Nudge loop start -1 bar (-4 beats)"), disabled: !canEdit) {
+                    model.stepLoopStart(from: from, to: to, byBeats: -4)
+                }
+                fineNudgeButton("‹", help: lang.t("Flytt sløyfestart -1 slag (⌥-klikk: -10 ms)", "Nudge loop start -1 beat (⌥-click: -10 ms)"), disabled: !canEdit) {
+                    if NSEvent.modifierFlags.contains(.option) {
+                        model.stepLoopStartTrim(from: from, to: to, byMs: -10)
+                    } else {
+                        model.stepLoopStart(from: from, to: to, byBeats: -1)
+                    }
+                }
+
+                HStack(spacing: 4) {
+                    Text(startBeat.map { "\($0) · \(startClock)" } ?? "—")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(settings.loopStartBeat != nil ? Color.orange : Color.primary)
+                    if abs(startTrim) >= 0.05 {
+                        Text(String(format: "%+.0fms", startTrim))
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.orange.opacity(0.22), in: Capsule())
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+
+                fineNudgeButton("›", help: lang.t("Flytt sløyfestart +1 slag (⌥-klikk: +10 ms)", "Nudge loop start +1 beat (⌥-click: +10 ms)"), disabled: !canEdit) {
+                    if NSEvent.modifierFlags.contains(.option) {
+                        model.stepLoopStartTrim(from: from, to: to, byMs: 10)
+                    } else {
+                        model.stepLoopStart(from: from, to: to, byBeats: 1)
+                    }
+                }
+                fineNudgeButton("»", help: lang.t("Flytt sløyfestart +1 takt (+4 slag)", "Nudge loop start +1 bar (+4 beats)"), disabled: !canEdit) {
+                    model.stepLoopStart(from: from, to: to, byBeats: 4)
+                }
+
+                HStack(spacing: 2) {
+                    fineMicroButton("-10ms", help: lang.t("Finjuster start -10 ms", "Micro-trim start -10 ms"), disabled: !canEdit) {
+                        model.stepLoopStartTrim(from: from, to: to, byMs: -10)
+                    }
+                    fineMicroButton("+10ms", help: lang.t("Finjuster start +10 ms", "Micro-trim start +10 ms"), disabled: !canEdit) {
+                        model.stepLoopStartTrim(from: from, to: to, byMs: 10)
+                    }
+                }
+                .padding(.leading, 2)
+            }
+
+            Divider().frame(height: 16)
+
+            // End / Length group
+            HStack(spacing: 3) {
+                Text(lang.t("Lengde", "Length"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                fineNudgeButton("‹", help: lang.t("Forkort sløyfe -1 slag (⌥-klikk: slutt -10 ms)", "Shorten loop -1 beat (⌥-click: end -10 ms)"), disabled: !canEdit) {
+                    if NSEvent.modifierFlags.contains(.option) {
+                        model.stepLoopEndTrim(from: from, to: to, byMs: -10)
+                    } else {
+                        model.stepLoopLength(from: from, to: to, byBeats: -1)
+                    }
+                }
+
+                HStack(spacing: 4) {
+                    Text(lengthLabel)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle((settings.loopLengthBeats != nil || settings.loopBars != nil) ? Color.orange : Color.primary)
+                    if abs(endTrim) >= 0.05 {
+                        Text(String(format: "%+.0fms", endTrim))
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.orange.opacity(0.22), in: Capsule())
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+
+                fineNudgeButton("›", help: lang.t("Forleng sløyfe +1 slag (⌥-klikk: slutt +10 ms)", "Extend loop +1 beat (⌥-click: end +10 ms)"), disabled: !canEdit) {
+                    if NSEvent.modifierFlags.contains(.option) {
+                        model.stepLoopEndTrim(from: from, to: to, byMs: 10)
+                    } else {
+                        model.stepLoopLength(from: from, to: to, byBeats: 1)
+                    }
+                }
+
+                HStack(spacing: 2) {
+                    fineMicroButton("-10ms", help: lang.t("Finjuster slutt -10 ms", "Micro-trim end -10 ms"), disabled: !canEdit) {
+                        model.stepLoopEndTrim(from: from, to: to, byMs: -10)
+                    }
+                    fineMicroButton("+10ms", help: lang.t("Finjuster slutt +10 ms", "Micro-trim end +10 ms"), disabled: !canEdit) {
+                        model.stepLoopEndTrim(from: from, to: to, byMs: 10)
+                    }
+                }
+                .padding(.leading, 2)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                model.resetLoop(from: from, to: to)
+            } label: {
+                Label(lang.t("Nullstill sløyfe", "Reset Loop"), systemImage: "arrow.counterclockwise")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .tint(hasOverride ? .orange : .secondary)
+            .disabled(!hasOverride)
+            .opacity(hasOverride ? 1.0 : 0.45)
+            .help(hasOverride
+                ? lang.t("Nullstill sløyfestart, lengde og ms-trim til Auto", "Reset loop start, length, and ms trim back to Auto")
+                : lang.t("Sløyfe bruker allerede Auto", "Loop is already set to Auto"))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(hasOverride ? Color.orange.opacity(0.35) : Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func fineNudgeButton(_ symbol: String, help: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(symbol)
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .frame(minWidth: 20, minHeight: 18)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+        .disabled(disabled)
+        .help(help)
+    }
+
+    private func fineMicroButton(_ label: String, help: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .padding(.horizontal, 2)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+        .disabled(disabled)
+        .help(help)
     }
 
     private var legend: some View {
@@ -140,10 +329,18 @@ struct TimelinePane: View {
                         model.seekShown(from: from, to: to, time: time)
                     },
                     onDoubleClick: { WaveNavigation.fit(viewState) },
+                    onDoubleClickAt: { point, width, height in
+                        handleDoubleClickAt(point, width: width, height: height, window: window)
+                    },
                     onDragBegan: { beginDrag($0, window: window) },
                     onDragChanged: { updateDrag($0, window: window) },
                     onDragEnded: { endDrag($0, window: window) },
-                    toolTipAt: { _, _, _ in nil }
+                    toolTipAt: { point, width, height in
+                        loopToolTip(at: point, width: width, height: height, window: window)
+                    },
+                    cursorAt: { point, width, height in
+                        loopCursor(at: point, width: width, height: height, window: window)
+                    }
                 ))
                 .frame(width: geo.size.width, height: geo.size.height)
             }
@@ -195,7 +392,14 @@ struct TimelinePane: View {
             let x0 = CGFloat((timeline.loopStart - start) / span) * pointer.width
             let x1 = CGFloat((timeline.loopStart + timeline.loopLength - start) / span) * pointer.width
             let time = start + span * Double(pointer.start.x) / Double(max(pointer.width, 1))
-            if pointer.start.x >= x0 + 10 && pointer.start.x <= x1 - 4 {
+            let handleHalf: CGFloat = 10
+            if abs(pointer.start.x - x1) <= handleHalf {
+                viewState.drag = .loopEndEdge(origLengthBeats: loop.lengthBeats)
+                viewState.previewLoopLengthBeats = loop.lengthBeats
+            } else if abs(pointer.start.x - x0) <= handleHalf {
+                viewState.drag = .loopStartEdge(origBeat: loop.startBeat)
+                viewState.previewLoopBeat = loop.startBeat
+            } else if pointer.start.x > x0 + handleHalf && pointer.start.x < x1 - handleHalf {
                 viewState.drag = .loopBox(startBeat: loop.startBeat, dragStartTime: time)
                 viewState.previewLoopBeat = loop.startBeat
             } else if let field = markerField(at: pointer.start.x, width: pointer.width, start: start, span: span, timeline: timeline) {
@@ -233,6 +437,24 @@ struct TimelinePane: View {
             if rem != 0 { snapped = max(0, snapped - rem) }
             viewState.previewLoopBeat = snapped
         }
+        if case .loopStartEdge = viewState.drag, let a = from.analysis {
+            let curTime = start + span * Double(pointer.point.x) / Double(max(pointer.width, 1))
+            let loopBeats = model.plan(from: from, to: to)?.loop?.lengthBeats ?? 8
+            let durBeats = Int(floor((Double(from.audio.frameCount) / max(1, from.audio.sampleRate) - a.grid.c0) / max(1e-6, a.grid.period)))
+            let maxBeat = max(0, max(a.grid.indices.max() ?? 0, durBeats) - loopBeats)
+            let beat = max(0, min(maxBeat, nearest(curTime, grid: a.grid)))
+            viewState.previewLoopBeat = beat
+        }
+        if case .loopEndEdge = viewState.drag, let a = from.analysis, let loop = model.plan(from: from, to: to)?.loop {
+            let curTime = start + span * Double(pointer.point.x) / Double(max(pointer.width, 1))
+            let startSec = a.grid.time(loop.startBeat)
+            let rawBeats = Int(((curTime - startSec) / max(1e-6, a.grid.period)).rounded())
+            var clamped = min(32, max(2, rawBeats))
+            while clamped > 2 && Int(((startSec + Double(clamped) * a.grid.period) * from.audio.sampleRate).rounded()) > from.audio.frameCount {
+                clamped -= 1
+            }
+            viewState.previewLoopLengthBeats = clamped
+        }
         if case .pan(let originAtStart) = viewState.drag {
             let delta = -Double(pointer.translation.width) / Double(max(pointer.width, 1)) * span
             viewState.origin = WaveNavigation.clampedOrigin(
@@ -247,15 +469,25 @@ struct TimelinePane: View {
     private func endDrag(_ pointer: WavePointer, window: LaneSpan) {
         let activeDrag = viewState.drag
         let previewBeat = viewState.previewLoopBeat
+        let previewLen = viewState.previewLoopLengthBeats
         defer {
             viewState.drag = nil
             viewState.previewLoopBeat = nil
+            viewState.previewLoopLengthBeats = nil
         }
         let span = visibleSpan(window)
         let start = shownOrigin(window, span: span)
         if case .label = activeDrag { return }
+        if case .loopStartEdge(let origBeat) = activeDrag, let targetBeat = previewBeat, targetBeat != origBeat {
+            model.setLoopStartBeat(from: from, to: to, beat: targetBeat)
+            return
+        }
+        if case .loopEndEdge(let origLen) = activeDrag, let targetLen = previewLen, targetLen != origLen {
+            model.setLoopLengthBeats(from: from, to: to, beats: targetLen)
+            return
+        }
         if case .loopBox(let origBeat, _) = activeDrag, let targetBeat = previewBeat, targetBeat != origBeat {
-            model.nudge(field: "loop", beat: targetBeat, rampBars: nil, from: from, to: to)
+            model.setLoopStartBeat(from: from, to: to, beat: targetBeat)
             return
         }
         if case .marker(let field) = activeDrag, let timeline = window.timeline {
@@ -270,7 +502,7 @@ struct TimelinePane: View {
         switch field {
         case "loop":
             let beat = nearest(time, grid: a.grid)
-            model.nudge(field: "loop", beat: beat, rampBars: nil, from: from, to: to)
+            model.setLoopStartBeat(from: from, to: to, beat: beat)
         case "ramp":
             let bars = max(1, Int(((time - timeline.loopStart) / max(0.05, 4 * a.grid.period)).rounded()))
             model.nudge(field: "ramp", beat: plan?.loop?.startBeat ?? 0, rampBars: bars, from: from, to: to)
@@ -292,6 +524,58 @@ struct TimelinePane: View {
     private func bBeat(_ time: Double, timeline: TransitionTimeline, grid: BeatGrid, entry: Int) -> Int {
         let beat = Double(entry) + (time - timeline.bEntry) / grid.period
         return max(0, Int(beat.rounded()))
+    }
+
+    private func handleDoubleClickAt(_ point: CGPoint, width: CGFloat, height: CGFloat, window: LaneSpan) -> Bool {
+        guard let timeline = window.timeline else { return false }
+        let span = visibleSpan(window)
+        let start = shownOrigin(window, span: span)
+        let hasMix = model.previewWave != nil && model.previewClip != nil
+        let layout = LaneLayout(size: CGSize(width: width, height: height), hasMix: hasMix)
+        let x0 = CGFloat((timeline.loopStart - start) / span) * width
+        let x1 = CGFloat((timeline.loopStart + timeline.loopLength - start) / span) * width
+        let headerBottom = min(layout.aRect.maxY, layout.aRect.minY + 18)
+        if point.y >= layout.aRect.minY && point.y <= headerBottom && point.x >= x0 - 6 && point.x <= x1 + 6 {
+            model.resetLoop(from: from, to: to)
+            return true
+        }
+        return false
+    }
+
+    private func loopCursor(at point: CGPoint, width: CGFloat, height: CGFloat, window: LaneSpan) -> NSCursor? {
+        guard let timeline = window.timeline else { return nil }
+        let span = visibleSpan(window)
+        let start = shownOrigin(window, span: span)
+        let hasMix = model.previewWave != nil && model.previewClip != nil
+        let layout = LaneLayout(size: CGSize(width: width, height: height), hasMix: hasMix)
+        guard point.y >= layout.aRect.minY && point.y <= layout.aRect.maxY else { return nil }
+        let x0 = CGFloat((timeline.loopStart - start) / span) * width
+        let x1 = CGFloat((timeline.loopStart + timeline.loopLength - start) / span) * width
+        if abs(point.x - x0) <= 10 || abs(point.x - x1) <= 10 {
+            return .resizeLeftRight
+        }
+        return nil
+    }
+
+    private func loopToolTip(at point: CGPoint, width: CGFloat, height: CGFloat, window: LaneSpan) -> String? {
+        guard let timeline = window.timeline else { return nil }
+        let span = visibleSpan(window)
+        let start = shownOrigin(window, span: span)
+        let hasMix = model.previewWave != nil && model.previewClip != nil
+        let layout = LaneLayout(size: CGSize(width: width, height: height), hasMix: hasMix)
+        guard point.y >= layout.aRect.minY && point.y <= layout.aRect.maxY else { return nil }
+        let x0 = CGFloat((timeline.loopStart - start) / span) * width
+        let x1 = CGFloat((timeline.loopStart + timeline.loopLength - start) / span) * width
+        if abs(point.x - x0) <= 10 {
+            return lang.t("Dra for å flytte sløyfestart slag for slag", "Drag to adjust loop start beat-by-beat")
+        }
+        if abs(point.x - x1) <= 10 {
+            return lang.t("Dra for å endre sløyfelengde slag for slag", "Drag to adjust loop length beat-by-beat")
+        }
+        if point.y <= min(layout.aRect.maxY, layout.aRect.minY + 18) && point.x >= x0 && point.x <= x1 {
+            return lang.t("Dobbeltklikk sløyfetoppen for å nullstille til Auto", "Double-click loop header to reset to Auto")
+        }
+        return nil
     }
 
     private func markerField(at x: CGFloat, width: CGFloat, start: Double, span: Double, timeline: TransitionTimeline) -> String? {
@@ -371,20 +655,59 @@ struct TimelinePane: View {
         context.fill(Path(loop), with: .color(.orange.opacity(0.15)))
         // Distinct draggable loop handle border on A's lane
         let aLoopBox = CGRect(x: loopX0, y: aRect.minY + 1, width: max(4, loopX1 - loopX0), height: aRect.height - 2)
-        context.stroke(Path(roundedRect: aLoopBox, cornerRadius: 3), with: .color(.orange.opacity(0.75)), lineWidth: 1.5)
+        context.stroke(Path(roundedRect: aLoopBox, cornerRadius: 3), with: .color(.orange.opacity(0.85)), lineWidth: 1.5)
 
-        // Live color feedback when dragging the beat-snapped A-loop box
+        // Top loop header strip (double-click to reset) + crisp Start/End edge grab handles
+        let headerRect = CGRect(x: aLoopBox.minX, y: aLoopBox.minY, width: aLoopBox.width, height: min(14, aLoopBox.height * 0.28))
+        context.fill(Path(roundedRect: headerRect, cornerRadius: 2), with: .color(.orange.opacity(0.24)))
+        let handleH = min(28, max(14, aLoopBox.height * 0.48))
+        let handleY = aLoopBox.midY - handleH / 2
+        let startHandle = CGRect(x: loopX0 - 3.5, y: handleY, width: 7, height: handleH)
+        let endHandle = CGRect(x: loopX1 - 3.5, y: handleY, width: 7, height: handleH)
+        for hRect in [startHandle, endHandle] {
+            context.fill(Path(roundedRect: hRect, cornerRadius: 3), with: .color(.orange.opacity(0.92)))
+            context.stroke(Path(roundedRect: hRect, cornerRadius: 3), with: .color(.black.opacity(0.45)), lineWidth: 0.8)
+            var grip = Path()
+            grip.move(to: CGPoint(x: hRect.midX, y: hRect.minY + 4))
+            grip.addLine(to: CGPoint(x: hRect.midX, y: hRect.maxY - 4))
+            context.stroke(grip, with: .color(.white.opacity(0.85)), lineWidth: 1.0)
+        }
+
+        // Live color feedback when dragging the A-loop box or Start edge handle
         if let dragBeat = viewState.previewLoopBeat, let a = from.analysis {
             let loopBeats = plan?.loop?.lengthBeats ?? 8
+            let origBeat = plan?.loop?.startBeat ?? dragBeat
+            let delta = dragBeat - origBeat
+            let deltaStr = delta == 0 ? "" : String(format: " (%+db)", delta)
             let dragStart = a.grid.time(dragBeat)
             let dragEnd = dragStart + Double(loopBeats) * a.grid.period
             let dx0 = x(dragStart)
             let dx1 = x(dragEnd)
+            let whole = max(0, Int(dragStart.rounded()))
+            let clk = String(format: "%d:%02d", whole / 60, whole % 60)
             let dragRect = CGRect(x: dx0, y: aRect.minY + 1, width: max(6, dx1 - dx0), height: aRect.height - 2)
             let quality = loopPocketQuality(analysis: a, startBeat: dragBeat, lengthBeats: loopBeats)
             context.fill(Path(roundedRect: dragRect, cornerRadius: 3), with: .color(quality.color.opacity(0.32)))
             context.stroke(Path(roundedRect: dragRect, cornerRadius: 3), with: .color(quality.color), lineWidth: 2.0)
-            pill(context, rect: CGRect(x: dx0, y: aRect.midY - 10, width: max(120, dx1 - dx0), height: 20), text: lang.t("Slag \(dragBeat) · \(quality.label)", "Beat \(dragBeat) · \(quality.label)"), tint: quality.color, strength: 0.90)
+            pill(context, rect: CGRect(x: dx0, y: aRect.midY - 10, width: max(150, dx1 - dx0), height: 20), text: lang.t("Slag \(dragBeat)\(deltaStr) · \(clk) · \(quality.label)", "Beat \(dragBeat)\(deltaStr) · \(clk) · \(quality.label)"), tint: quality.color, strength: 0.92)
+        }
+
+        // Live ghost & delta badge when dragging the End edge handle
+        if let dragLen = viewState.previewLoopLengthBeats, let a = from.analysis, let loop = plan?.loop {
+            let origLen = loop.lengthBeats
+            let delta = dragLen - origLen
+            let deltaStr = delta == 0 ? "" : String(format: " (%+db)", delta)
+            let dragStart = a.grid.time(loop.startBeat)
+            let dragEnd = dragStart + Double(dragLen) * a.grid.period
+            let dx0 = x(dragStart)
+            let dx1 = x(dragEnd)
+            let dragRect = CGRect(x: dx0, y: aRect.minY + 1, width: max(6, dx1 - dx0), height: aRect.height - 2)
+            let lenText = dragLen % 4 == 0
+                ? (dragLen / 4 == 1 ? lang.t("1 takt (4b)", "1 bar (4b)") : lang.t("\(dragLen / 4) takter (\(dragLen)b)", "\(dragLen / 4) bars (\(dragLen)b)"))
+                : lang.t("\(dragLen) slag", "\(dragLen) beats")
+            context.fill(Path(roundedRect: dragRect, cornerRadius: 3), with: .color(.orange.opacity(0.28)))
+            context.stroke(Path(roundedRect: dragRect, cornerRadius: 3), with: .color(.orange), lineWidth: 2.0)
+            pill(context, rect: CGRect(x: dx0, y: aRect.midY - 10, width: max(130, dx1 - dx0), height: 20), text: "\(lenText)\(deltaStr)", tint: .orange, strength: 0.92)
         }
 
         // Visual mix automation curves (A high/mid cut, A low-pass tint, B entry + bass swap, Teaser envelope)

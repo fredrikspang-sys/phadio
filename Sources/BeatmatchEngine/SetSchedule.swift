@@ -296,6 +296,8 @@ public enum SetScheduleBuilder {
                     aStart: songCursor,
                     loopStartBeat: loop.startBeat,
                     loopBeats: loop.lengthBeats,
+                    loopStartTrimMs: params.loopStartTrimMs ?? 0,
+                    loopEndTrimMs: params.loopEndTrimMs ?? 0,
                     rampBeats: plan.rampBeats,
                     entryBeat: plan.entryBeat,
                     cutStartBeat: plan.cutStartBeat,

@@ -15,7 +15,7 @@ public struct LoopPick: Sendable, Equatable {
     /// and a best-effort fallback loop on the continuous grid was chosen.
     public var sparseFallback: Bool = false
 
-    public var bars: Int { lengthBeats / 4 }
+    public var bars: Int { max(1, (lengthBeats + 2) / 4) }
 
     public init(
         startBeat: Int,
@@ -124,7 +124,7 @@ public enum LoopDetector {
         grid: BeatGrid? = nil,
         outgoingFrames: Int? = nil
     ) -> LoopPick? {
-        guard length >= 4 else { return nil }
+        guard length >= 2 else { return nil }
         if let grid {
             guard grid.sampleRate > 0, grid.period > 0 else { return nil }
             let startSample = Math.iround(grid.time(start) * grid.sampleRate)

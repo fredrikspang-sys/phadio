@@ -68,6 +68,8 @@ public enum DrumTease {
             aStart: 0,
             loopStartBeat: loop.startBeat,
             loopBeats: loop.lengthBeats,
+            loopStartTrimMs: parameters.loopStartTrimMs ?? 0,
+            loopEndTrimMs: parameters.loopEndTrimMs ?? 0,
             rampBeats: transitionPlan.rampBeats,
             entryBeat: transitionPlan.entryBeat,
             cutStartBeat: transitionPlan.cutStartBeat,

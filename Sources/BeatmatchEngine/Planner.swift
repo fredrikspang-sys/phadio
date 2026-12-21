@@ -153,6 +153,8 @@ public enum TransitionPlanner {
             aStart: 0,
             loopStartBeat: loop.startBeat,
             loopBeats: loop.lengthBeats,
+            loopStartTrimMs: parameters.loopStartTrimMs ?? 0,
+            loopEndTrimMs: parameters.loopEndTrimMs ?? 0,
             rampBeats: plan.rampBeats,
             entryBeat: plan.entryBeat,
             cutStartBeat: plan.cutStartBeat,
@@ -172,7 +174,7 @@ public enum TransitionPlanner {
         let bar = 4 * outgoingGrid.period
         return TransitionTimeline(
             loopStart: geometry.tR,
-            loopLength: Double(loop.lengthBeats) * outgoingGrid.period,
+            loopLength: Double(geometry.loopLength) / geometry.sampleRate,
             bEntry: geometry.tB0,
             rampEnd: geometry.tB0,
             cutStart: geometry.tCut0,
@@ -210,9 +212,9 @@ public enum TransitionPlanner {
         outgoingFrames: Int? = nil,
         warnings: inout [String]
     ) -> LoopPick? {
+        let forcedBeats = parameters.loopLengthBeats.map { min(32, max(2, $0)) }
         if let start = parameters.loopStartBeat {
-            let bars = parameters.loopBars ?? 2
-            let length = max(1, bars) * 4
+            let length = forcedBeats ?? (max(1, parameters.loopBars ?? 2) * 4)
             if let exact = LoopDetector.inspect(
                 beats: beats,
                 start: start,
@@ -227,7 +229,7 @@ public enum TransitionPlanner {
             if grid.sampleRate > 0, grid.period > 0 {
                 let minStart = max(0, Int(ceil(-grid.c0 / grid.period)))
                 let maxFrames = outgoingFrames ?? max(64, Math.iround(grid.time((beats.map(\.index).max() ?? 0) + 1) * grid.sampleRate))
-                for tryLength in [length, 8, 4] where tryLength >= 4 {
+                for tryLength in [length, 8, 4, 2] where tryLength >= 2 {
                     let maxStart = Int(floor((Double(maxFrames) / grid.sampleRate - grid.c0) / grid.period)) - tryLength
                     if maxStart >= minStart {
                         let clamped = min(max(start, minStart), maxStart)
@@ -267,6 +269,34 @@ public enum TransitionPlanner {
                 warnings.append(contentsOf: stepWarnings)
                 if pct < minPercent {
                     warnings.append("No usable loop after the Earliest setting (\(minPercent) %) — using the latest valid loop (from \(pct) %).")
+                }
+                if let forcedBeats {
+                    if let exact = LoopDetector.inspect(
+                        beats: beats,
+                        start: pick.startBeat,
+                        length: forcedBeats,
+                        grid: grid,
+                        outgoingFrames: outgoingFrames
+                    ) {
+                        return exact
+                    }
+                    if grid.sampleRate > 0, grid.period > 0 {
+                        let minStart = max(0, Int(ceil(-grid.c0 / grid.period)))
+                        let maxFrames = outgoingFrames ?? max(64, Math.iround(grid.time((beats.map(\.index).max() ?? 0) + 1) * grid.sampleRate))
+                        let maxStart = Int(floor((Double(maxFrames) / grid.sampleRate - grid.c0) / grid.period)) - forcedBeats
+                        if maxStart >= minStart {
+                            let clamped = min(max(pick.startBeat, minStart), maxStart)
+                            if let fallback = LoopDetector.inspect(
+                                beats: beats,
+                                start: clamped,
+                                length: forcedBeats,
+                                grid: grid,
+                                outgoingFrames: outgoingFrames
+                            ) {
+                                return fallback
+                            }
+                        }
+                    }
                 }
                 return pick
             }

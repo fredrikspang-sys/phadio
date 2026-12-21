@@ -437,6 +437,8 @@ public enum MixClock {
                 aStart: cursor,
                 loopStartBeat: loop.startBeat,
                 loopBeats: loop.lengthBeats,
+                loopStartTrimMs: settings.loopStartTrimMs ?? 0,
+                loopEndTrimMs: settings.loopEndTrimMs ?? 0,
                 rampBeats: plan.rampBeats,
                 entryBeat: plan.entryBeat,
                 cutStartBeat: plan.cutStartBeat,

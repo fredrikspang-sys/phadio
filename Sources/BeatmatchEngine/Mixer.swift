@@ -61,6 +61,8 @@ public enum MixRenderer {
             aStart: aStart,
             loopStartBeat: loop.startBeat,
             loopBeats: loop.lengthBeats,
+            loopStartTrimMs: parameters.loopStartTrimMs ?? 0,
+            loopEndTrimMs: parameters.loopEndTrimMs ?? 0,
             rampBeats: plan.rampBeats,
             entryBeat: plan.entryBeat,
             cutStartBeat: plan.cutStartBeat,

@@ -217,6 +217,8 @@ enum GeometryBuilder {
         aStart: Int,
         loopStartBeat: Int,
         loopBeats: Int,
+        loopStartTrimMs: Double = 0,
+        loopEndTrimMs: Double = 0,
         rampBeats: Int,
         entryBeat: Int,
         cutStartBeat: Int,
@@ -236,8 +238,8 @@ enum GeometryBuilder {
         guard aGrid.sampleRate == sampleRate, bGrid.sampleRate == sampleRate else {
             throw PlanError("Both songs must share one sample rate. Phadio does not resample.")
         }
-        guard rampBeats >= 1, loopBeats >= 4 else {
-            throw PlanError("The ramp and the loop each need at least one bar.")
+        guard rampBeats >= 1, loopBeats >= 2 else {
+            throw PlanError("The ramp needs at least one beat and the loop at least two beats.")
         }
         guard swapBeat > entryBeat else {
             throw PlanError("The bass swap has to land on a later beat than B's entry.")
@@ -246,14 +248,41 @@ enum GeometryBuilder {
             throw PlanError("A's melodic cut needs a later end beat than its start.")
         }
         let preBeats = min(4, max(0, loopStartBeat - (aGrid.indices.min() ?? loopStartBeat)))
-        let loopStartSample = Math.iround(aGrid.time(loopStartBeat) * sampleRate)
-        let loopLength = Math.iround(Double(loopBeats) * aGrid.period * sampleRate)
-        let loopEndSample = loopStartSample + loopLength
+        let startTrimSec = min(0.5, max(-0.5, loopStartTrimMs / 1000.0))
+        let endTrimSec = min(0.5, max(-0.5, loopEndTrimMs / 1000.0))
+        let hasLoopTrim = abs(startTrimSec) > 1e-9 || abs(endTrimSec) > 1e-9
+        let baseLoopStartSec = aGrid.time(loopStartBeat)
+        let loopStartSample: Int
+        let loopEndSample: Int
+        let loopLength: Int
+        if hasLoopTrim {
+            let minLoopSamples = max(64, Math.iround(0.15 * sampleRate))
+            guard aFrames >= minLoopSamples else {
+                throw PlanError("The loop does not fit inside the outgoing song.")
+            }
+            let rawStart = Math.iround((baseLoopStartSec + startTrimSec) * sampleRate)
+            let rawEnd = Math.iround((baseLoopStartSec + Double(loopBeats) * aGrid.period + endTrimSec) * sampleRate)
+            let clampedStart = max(0, min(aFrames - minLoopSamples, rawStart))
+            let clampedEnd = max(clampedStart + minLoopSamples, min(aFrames, rawEnd))
+            loopStartSample = clampedStart
+            loopEndSample = clampedEnd
+            loopLength = loopEndSample - loopStartSample
+        } else {
+            loopStartSample = Math.iround(baseLoopStartSec * sampleRate)
+            loopLength = Math.iround(Double(loopBeats) * aGrid.period * sampleRate)
+            loopEndSample = loopStartSample + loopLength
+        }
         guard loopStartSample >= 0, loopLength > 32, loopEndSample <= aFrames else {
             throw PlanError("The loop does not fit inside the outgoing song.")
         }
         let x0Beat = loopStartBeat - preBeats
-        let x0 = max(0, Math.iround(aGrid.time(x0Beat) * sampleRate))
+        let x0: Int
+        if hasLoopTrim {
+            let preOffset = Math.iround((baseLoopStartSec - aGrid.time(x0Beat)) * sampleRate)
+            x0 = max(0, min(loopStartSample, loopStartSample - preOffset))
+        } else {
+            x0 = max(0, Math.iround(aGrid.time(x0Beat) * sampleRate))
+        }
         guard aStart >= 0, aStart <= x0 else {
             throw PlanError("Not enough of the outgoing song is left between the previous transition and this loop.")
         }
@@ -341,6 +370,7 @@ enum GeometryBuilder {
             loopStartSample: loopStartSample,
             loopEndSample: loopEndSample,
             loopLength: loopLength,
+            hasLoopTrim: hasLoopTrim,
             endBeat: endBeat,
             tR: tR,
             periodA: periodA,
@@ -519,15 +549,26 @@ enum GeometryBuilder {
         x0: Int,
         loopStartSample: Int,
         loopEndSample: Int,
-        loopLength: Int
+        loopLength: Int,
+        hasLoopTrim: Bool = false
     ) -> Int {
-        if beat < loopBeats {
-            return Math.iround(grid.time(loopStartBeat + beat) * sampleRate) - x0
+        if !hasLoopTrim {
+            if beat < loopBeats {
+                return Math.iround(grid.time(loopStartBeat + beat) * sampleRate) - x0
+            }
+            let pass = beat / loopBeats
+            let within = beat % loopBeats
+            return (loopEndSample - x0) + (pass - 1) * loopLength
+                + Math.iround(grid.time(loopStartBeat + within) * sampleRate) - loopStartSample
+        }
+        if beat < 0 {
+            let preOffset = Math.iround((grid.time(loopStartBeat) - grid.time(loopStartBeat + beat)) * sampleRate)
+            return max(0, loopStartSample - preOffset - x0)
         }
         let pass = beat / loopBeats
         let within = beat % loopBeats
-        return (loopEndSample - x0) + (pass - 1) * loopLength
-            + Math.iround(grid.time(loopStartBeat + within) * sampleRate) - loopStartSample
+        let withinOffset = Math.iround((Double(within) / Double(loopBeats)) * Double(loopLength))
+        return (loopStartSample - x0) + pass * loopLength + withinOffset
     }
 
     private static func timeMap(
@@ -540,6 +581,7 @@ enum GeometryBuilder {
         loopStartSample: Int,
         loopEndSample: Int,
         loopLength: Int,
+        hasLoopTrim: Bool,
         endBeat: Int,
         tR: Double,
         periodA: Double,
@@ -565,7 +607,8 @@ enum GeometryBuilder {
                 x0: x0,
                 loopStartSample: loopStartSample,
                 loopEndSample: loopEndSample,
-                loopLength: loopLength
+                loopLength: loopLength,
+                hasLoopTrim: hasLoopTrim
             )
             let outputTime = RampClock.outputTime(
                 beat: beat,

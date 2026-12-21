@@ -332,10 +332,12 @@ struct WaveMonitor: NSViewRepresentable {
     var onMagnify: (CGFloat, CGFloat) -> Void
     var onClick: (CGPoint, CGFloat, CGFloat) -> Void
     var onDoubleClick: () -> Void
+    var onDoubleClickAt: ((CGPoint, CGFloat, CGFloat) -> Bool)? = nil
     var onDragBegan: (WavePointer) -> Void
     var onDragChanged: (WavePointer) -> Void
     var onDragEnded: (WavePointer) -> Void
     var toolTipAt: (CGPoint, CGFloat, CGFloat) -> String?
+    var cursorAt: ((CGPoint, CGFloat, CGFloat) -> NSCursor?)? = nil
 
     func makeNSView(context: Context) -> WaveView {
         let view = WaveView()
@@ -354,10 +356,12 @@ struct WaveMonitor: NSViewRepresentable {
         view.onMagnify = onMagnify
         view.onClick = onClick
         view.onDoubleClick = onDoubleClick
+        view.onDoubleClickAt = onDoubleClickAt
         view.onDragBegan = onDragBegan
         view.onDragChanged = onDragChanged
         view.onDragEnded = onDragEnded
         view.toolTipAt = toolTipAt
+        view.cursorAt = cursorAt
     }
 }
 
@@ -366,10 +370,12 @@ final class WaveView: NSView {
     var onMagnify: ((CGFloat, CGFloat) -> Void)?
     var onClick: ((CGPoint, CGFloat, CGFloat) -> Void)?
     var onDoubleClick: (() -> Void)?
+    var onDoubleClickAt: ((CGPoint, CGFloat, CGFloat) -> Bool)?
     var onDragBegan: ((WavePointer) -> Void)?
     var onDragChanged: ((WavePointer) -> Void)?
     var onDragEnded: ((WavePointer) -> Void)?
     var toolTipAt: ((CGPoint, CGFloat, CGFloat) -> String?)?
+    var cursorAt: ((CGPoint, CGFloat, CGFloat) -> NSCursor?)?
     private var monitor: Any?
     private var tracking: NSTrackingArea?
     private var down: CGPoint?
@@ -431,6 +437,15 @@ final class WaveView: NSView {
     override func mouseMoved(with event: NSEvent) {
         let point = location(of: event)
         toolTip = toolTipAt?(point, bounds.width, bounds.height)
+        if let custom = cursorAt?(point, bounds.width, bounds.height) {
+            custom.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        NSCursor.arrow.set()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -440,7 +455,9 @@ final class WaveView: NSView {
             suppress = true
             dragged = false
             down = nil
-            onDoubleClick?()
+            if onDoubleClickAt?(point, bounds.width, bounds.height) != true {
+                onDoubleClick?()
+            }
             return
         }
         suppress = false
@@ -495,7 +512,7 @@ final class WaveView: NSView {
         if let tracking { removeTrackingArea(tracking) }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
             owner: self,
             userInfo: nil
         )

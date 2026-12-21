@@ -78,6 +78,12 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
     public var loopBars: Int?
     /// Beat index where the loop starts. Nil keeps the automatic pick.
     public var loopStartBeat: Int?
+    /// Beat-level loop length override (clamped 2...32). Takes precedence over loopBars when non-nil.
+    public var loopLengthBeats: Int?
+    /// Sub-beat micro-trim applied to loop start, in milliseconds (clamped -500...500). Nil = 0.
+    public var loopStartTrimMs: Double?
+    /// Sub-beat micro-trim applied to loop end, in milliseconds (clamped -500...500). Nil = 0.
+    public var loopEndTrimMs: Double?
     public var tonalityDB: Double
     public var melodicMarginDB: Double
     public var highMarginDB: Double
@@ -116,9 +122,30 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         set { loopReverseMode = newValue ? .reverse : .off }
     }
 
+    /// True when any manual loop start, length, or micro-trim override is active.
+    public var hasLoopOverride: Bool {
+        loopStartBeat != nil
+            || loopBars != nil
+            || loopLengthBeats != nil
+            || abs(loopStartTrimMs ?? 0) > 1e-6
+            || abs(loopEndTrimMs ?? 0) > 1e-6
+    }
+
+    /// Clears all manual loop start, length, and micro-trim overrides back to Auto.
+    public mutating func resetLoopOverrides() {
+        loopStartBeat = nil
+        loopBars = nil
+        loopLengthBeats = nil
+        loopStartTrimMs = nil
+        loopEndTrimMs = nil
+    }
+
     public init(
         loopBars: Int? = nil,
         loopStartBeat: Int? = nil,
+        loopLengthBeats: Int? = nil,
+        loopStartTrimMs: Double? = nil,
+        loopEndTrimMs: Double? = nil,
         tonalityDB: Double = 6,
         melodicMarginDB: Double = 8,
         highMarginDB: Double = 12,
@@ -144,6 +171,9 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         self.minLoopPositionPercent = minLoopPositionPercent
         self.loopBars = loopBars
         self.loopStartBeat = loopStartBeat
+        self.loopLengthBeats = loopLengthBeats
+        self.loopStartTrimMs = loopStartTrimMs
+        self.loopEndTrimMs = loopEndTrimMs
         self.tonalityDB = tonalityDB
         self.melodicMarginDB = melodicMarginDB
         self.highMarginDB = highMarginDB
@@ -172,7 +202,8 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case loopBars, loopStartBeat, tonalityDB, melodicMarginDB, highMarginDB
+        case loopBars, loopStartBeat, loopLengthBeats, loopStartTrimMs, loopEndTrimMs
+        case tonalityDB, melodicMarginDB, highMarginDB
         case rampBars, bEntryBeat, aCutFinishBeat, bassSwapBeat
         case lowHz, highHz, aFaderDB, bGainDB, ceilingDBTP, echoCutOffsetBeats, teaserDisabled, aLoopLowpass
         case aTransitionStems, bTransitionStems
@@ -184,6 +215,9 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(loopBars, forKey: .loopBars)
         try c.encodeIfPresent(loopStartBeat, forKey: .loopStartBeat)
+        try c.encodeIfPresent(loopLengthBeats, forKey: .loopLengthBeats)
+        try c.encodeIfPresent(loopStartTrimMs, forKey: .loopStartTrimMs)
+        try c.encodeIfPresent(loopEndTrimMs, forKey: .loopEndTrimMs)
         try c.encode(tonalityDB, forKey: .tonalityDB)
         try c.encode(melodicMarginDB, forKey: .melodicMarginDB)
         try c.encode(highMarginDB, forKey: .highMarginDB)
@@ -210,6 +244,9 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.loopBars = try c.decodeIfPresent(Int.self, forKey: .loopBars)
         self.loopStartBeat = try c.decodeIfPresent(Int.self, forKey: .loopStartBeat)
+        self.loopLengthBeats = try c.decodeIfPresent(Int.self, forKey: .loopLengthBeats)
+        self.loopStartTrimMs = try c.decodeIfPresent(Double.self, forKey: .loopStartTrimMs)
+        self.loopEndTrimMs = try c.decodeIfPresent(Double.self, forKey: .loopEndTrimMs)
         self.tonalityDB = try c.decodeIfPresent(Double.self, forKey: .tonalityDB) ?? 6
         self.melodicMarginDB = try c.decodeIfPresent(Double.self, forKey: .melodicMarginDB) ?? 8
         self.highMarginDB = try c.decodeIfPresent(Double.self, forKey: .highMarginDB) ?? 12

@@ -513,13 +513,21 @@ struct TopMixerBar: View {
                         format: "%.0f",
                         accent: .orange,
                         diameter: 34,
-                        isManualOverride: eff.settings.loopBars != nil,
-                        valueOverrideText: Self.loopBarsText(Self.loopBarsValues[Self.loopIndex(forBars: eff.settings.loopBars ?? eff.plan?.loop?.bars ?? 2)]),
-                        helpText: eff.settings.loopBars != nil
+                        isManualOverride: eff.settings.loopBars != nil || eff.settings.loopLengthBeats != nil,
+                        valueOverrideText: {
+                            if let beats = eff.settings.loopLengthBeats, beats % 4 != 0 || ![1, 2, 4].contains(beats / 4) {
+                                return lang.t("\(beats) sl", "\(beats) bt")
+                            }
+                            return Self.loopBarsText(Self.loopBarsValues[Self.loopIndex(forBars: eff.settings.loopBars ?? eff.plan?.loop?.bars ?? 2)])
+                        }(),
+                        helpText: (eff.settings.loopBars != nil || eff.settings.loopLengthBeats != nil)
                             ? lang.t("Manuell sløyfelengde (dobbeltklikk for Auto)", "Manual loop length (double-click for Auto)")
                             : lang.t("Sløyfelengde · Auto: \(Self.loopBarsText(eff.plan?.loop?.bars ?? 2))", "Loop length · Auto: \(Self.loopBarsText(eff.plan?.loop?.bars ?? 2))"),
                         onReset: {
-                            model.binding(from: from, to: to).wrappedValue.loopBars = nil
+                            var updated = model.binding(from: from, to: to).wrappedValue
+                            updated.loopBars = nil
+                            updated.loopLengthBeats = nil
+                            model.binding(from: from, to: to).wrappedValue = updated
                             clearMeasurementsOnEnd(from: from, to: to)(false)
                         },
                         onEditingChanged: clearMeasurementsOnEnd(from: from, to: to)
@@ -942,7 +950,12 @@ struct TopMixerBar: View {
             set: { raw in
                 let i = min(2, max(0, Int(raw.rounded())))
                 let bars = Self.loopBarsValues[i]
-                if binding.wrappedValue.loopBars != bars { binding.wrappedValue.loopBars = bars }
+                if binding.wrappedValue.loopBars != bars || binding.wrappedValue.loopLengthBeats != nil {
+                    var updated = binding.wrappedValue
+                    updated.loopBars = bars
+                    updated.loopLengthBeats = nil
+                    binding.wrappedValue = updated
+                }
             }
         )
     }
