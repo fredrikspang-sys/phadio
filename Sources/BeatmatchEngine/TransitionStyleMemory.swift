@@ -264,7 +264,7 @@ public final class TransitionStyleMemory: @unchecked Sendable {
         persistent: [TransitionStyleExample],
         excluding: String?,
         target: TransitionStyleContext?,
-        maxCount: Int = 5,
+        maxCount: Int = 10,
         now: Date = Date()
     ) -> [TransitionStyleExample] {
         var merged: [String: TransitionStyleExample] = [:]

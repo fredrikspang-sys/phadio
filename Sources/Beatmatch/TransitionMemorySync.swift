@@ -79,7 +79,7 @@ extension PlaylistModel {
 
     /// Up to maxCount compact style examples: live session edits merged with persistent memory
     /// (session wins), ranked by musical similarity to the target pair, excluding the target.
-    func styleExamples(from: SongItem, to: SongItem, maxCount: Int = 5) -> String {
+    func styleExamples(from: SongItem, to: SongItem, maxCount: Int = 10) -> String {
         let targetKey = TransitionStyleMemory.pairKey(fromPath: from.url.path, toPath: to.url.path)
         var live: [TransitionStyleExample] = []
         let now = Date()

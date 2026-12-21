@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import QuartzCore
 import Combine
 import CoreAudio
 import SwiftUI
@@ -26,6 +27,8 @@ final class LiveModeController: ObservableObject {
     @Published var showAudioPopover: Bool = false
 
     @Published var telemetry = LiveTelemetry()
+    /// Monotonic CACurrentMediaTime() of the last telemetry snapshot (for vsync playhead interpolation).
+    var telemetryStamp: CFTimeInterval = CACurrentMediaTime()
     @Published var deckASongID: UUID? = nil
     @Published var deckBSongID: UUID? = nil
     @Published var deckAPath: String? = nil
@@ -214,7 +217,7 @@ final class LiveModeController: ObservableObject {
         refreshDevices(restartIfRunning: false)
         midi.refreshSources()
         restartAudio()
-        timerCancellable = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common)
+        timerCancellable = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common)
             .autoconnect()
             .sink { [weak self] _ in
                 self?.pollTelemetry()
@@ -514,6 +517,7 @@ final class LiveModeController: ObservableObject {
         lastPollDate = now
 
         let t = engine.telemetry()
+        telemetryStamp = CACurrentMediaTime()
         telemetry = t
 
         // 33 1/3 RPM = 200 degrees per second * tempoRatio
@@ -941,6 +945,7 @@ struct LiveModeView: View {
                 label: "DECK A",
                 accent: .blue,
                 telemetry: live.telemetry.deckA,
+                telemetryStamp: live.telemetryStamp,
                 pyramid: live.deckASongID.flatMap { model.rgbWaveforms[$0] },
                 grid: live.deckASongID.flatMap { model.song($0)?.analysis?.grid },
                 sampleRate: live.deckASongID.flatMap { model.song($0)?.audio.sampleRate } ?? 48000,
@@ -950,6 +955,7 @@ struct LiveModeView: View {
                 label: "DECK B",
                 accent: .orange,
                 telemetry: live.telemetry.deckB,
+                telemetryStamp: live.telemetryStamp,
                 pyramid: live.deckBSongID.flatMap { model.rgbWaveforms[$0] },
                 grid: live.deckBSongID.flatMap { model.song($0)?.analysis?.grid },
                 sampleRate: live.deckBSongID.flatMap { model.song($0)?.audio.sampleRate } ?? 48000,
@@ -1671,6 +1677,7 @@ private struct ScrollingRGBWaveformLane: View {
     var label: String
     var accent: Color
     var telemetry: DeckTelemetry
+    var telemetryStamp: CFTimeInterval
     var pyramid: RGBWaveformPyramid?
     var grid: BeatGrid?
     var sampleRate: Double
@@ -1678,16 +1685,29 @@ private struct ScrollingRGBWaveformLane: View {
 
     private let visibleWindowSeconds: Double = 16.0
 
+    /// Display-synced playhead: extrapolates from the last telemetry snapshot (<=80 ms) at the deck rate.
+    private func interpolatedPlayhead(now: CFTimeInterval) -> Double {
+        guard telemetry.isPlaying else { return telemetry.playheadSeconds }
+        let dt = max(0, min(0.08, now - telemetryStamp))
+        var sec = telemetry.playheadSeconds + dt * max(0, telemetry.tempoRatio)
+        if telemetry.loopEnabled && telemetry.loopEndSeconds > telemetry.loopStartSeconds && sec >= telemetry.loopEndSeconds {
+            let len = telemetry.loopEndSeconds - telemetry.loopStartSeconds
+            sec = telemetry.loopStartSeconds + (sec - telemetry.loopStartSeconds).truncatingRemainder(dividingBy: len)
+        }
+        return sec
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
+                TimelineView(.animation(paused: !telemetry.isPlaying)) { timeline in
                 Canvas { ctx, size in
                     let w = size.width
                     let h = size.height
                     let midY = h * 0.5
-                    let centerX = w * 0.5
+                    let centerX = (w * 0.5).rounded()
                     let pxPerSec = w / visibleWindowSeconds
-                    let playSec = telemetry.playheadSeconds
+                    let playSec = interpolatedPlayhead(now: CACurrentMediaTime())
                     let startSec = playSec - visibleWindowSeconds * 0.5
                     let endSec = playSec + visibleWindowSeconds * 0.5
 
@@ -1707,7 +1727,7 @@ private struct ScrollingRGBWaveformLane: View {
                         let b1 = Int(ceil((endSec - grid.c0) / grid.period))
                         for b in b0...b1 {
                             let bt = grid.time(b)
-                            let x = centerX + (bt - playSec) * pxPerSec
+                            let x = (centerX + (bt - playSec) * pxPerSec).rounded() + 0.5
                             if x < 0 || x > w { continue }
                             let isDownbeat = ((b - grid.downbeatMod4) % 4 + 4) % 4 == 0
                             var p = Path()
@@ -1717,30 +1737,31 @@ private struct ScrollingRGBWaveformLane: View {
                         }
                     }
 
-                    // RGB Waveform bars
+                    // RGB Waveform bars: bin-anchored (world-space). Each bin has a fixed time,
+                    // height and colour; only its sub-pixel x translates while scrolling.
                     if let pyramid, pyramid.sampleRate > 0 {
-                        let spanFrames = Int(visibleWindowSeconds * pyramid.sampleRate)
-                        if let level = pyramid.level(pixels: Int(w), spanFrames: spanFrames), level.count > 0 {
-                            let stepPx: CGFloat = 2.0
-                            let cols = Int(w / stepPx)
-                            let sr = pyramid.sampleRate
+                        let sr = pyramid.sampleRate
+                        let spanFrames = Int(visibleWindowSeconds * sr)
+                        if let level = pyramid.level(pixels: max(1, Int(w / 1.8)), spanFrames: spanFrames), level.count > 0 {
                             let bucket = Double(level.bucket)
-                            for c in 0..<cols {
-                                let x = CGFloat(c) * stepPx
-                                let sec = startSec + Double(x) / pxPerSec
-                                if sec < 0 { continue }
-                                let bin = Int((sec * sr) / bucket)
-                                if bin < 0 || bin >= level.count { continue }
-                                let lo = Double(level.low[bin]) / 255.0
-                                let mi = Double(level.mid[bin]) / 255.0
-                                let hi = Double(level.high[bin]) / 255.0
-                                let amp = min(1.0, max(lo, max(mi, hi)) * 1.15)
-                                let barH = max(2.0, CGFloat(amp) * (h * 0.84))
-                                let r = min(1.0, lo * 1.15 + mi * 0.25)
-                                let g = min(1.0, mi * 1.05 + hi * 0.45)
-                                let b = min(1.0, hi * 1.25 + lo * 0.15)
-                                let rect = CGRect(x: x, y: midY - barH * 0.5, width: max(1.2, stepPx - 0.5), height: barH)
-                                ctx.fill(Path(rect), with: .color(Color(red: r, green: g, blue: b)))
+                            let binSec = bucket / sr
+                            let binW = max(1.0, binSec * pxPerSec) + 0.4
+                            let startBin = max(0, Int(floor((max(0, startSec) * sr) / bucket)) - 1)
+                            let endBin = min(level.count - 1, Int(ceil((max(0, endSec) * sr) / bucket)) + 1)
+                            if startBin <= endBin {
+                                for bin in startBin...endBin {
+                                    let x = centerX + (Double(bin) * binSec - playSec) * pxPerSec
+                                    let lo = Double(level.low[bin]) / 255.0
+                                    let mi = Double(level.mid[bin]) / 255.0
+                                    let hi = Double(level.high[bin]) / 255.0
+                                    let amp = min(1.0, max(lo, max(mi, hi)) * 1.15)
+                                    let barH = max(2.0, CGFloat(amp) * (h * 0.84))
+                                    let r = min(1.0, lo * 1.15 + mi * 0.25)
+                                    let g = min(1.0, mi * 1.05 + hi * 0.45)
+                                    let b = min(1.0, hi * 1.25 + lo * 0.15)
+                                    let rect = CGRect(x: x, y: midY - barH * 0.5, width: binW, height: barH)
+                                    ctx.fill(Path(rect), with: .color(Color(red: r, green: g, blue: b)))
+                                }
                             }
                         }
                     }
@@ -1749,7 +1770,7 @@ private struct ScrollingRGBWaveformLane: View {
                     let cueColors: [Color] = [.blue, .green, .orange, .purple]
                     for (slot, frame) in telemetry.hotCues where (0..<4).contains(slot) {
                         let sec = Double(frame) / max(sampleRate, 1.0)
-                        let x = centerX + (sec - playSec) * pxPerSec
+                        let x = (centerX + (sec - playSec) * pxPerSec).rounded() + 0.5
                         if x < 0 || x > w { continue }
                         var p = Path()
                         p.move(to: CGPoint(x: x, y: 0))
@@ -1762,8 +1783,10 @@ private struct ScrollingRGBWaveformLane: View {
                     ph.move(to: CGPoint(x: centerX, y: 0))
                     ph.addLine(to: CGPoint(x: centerX, y: h))
                     ctx.stroke(ph, with: .color(Color.white), lineWidth: 2.0)
+                    _ = timeline.date
                 }
                 .drawingGroup()
+                }
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
