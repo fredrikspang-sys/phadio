@@ -573,13 +573,18 @@ public enum SynthTease {
                     let dest = start + i
                     guard dest >= 0, dest < assembledL.count else { continue }
                     let rel = i - h
-                    let idxOut = positiveMod(srcLen + rel, srcLen)
-                    let idxIn = positiveMod(rel, srcLen)
+                    let maxIdx = max(0, b.frameCount - 1)
+                    let outIdx = Math.clamp(s1 + rel, 0, maxIdx)
+                    let inIdx = Math.clamp(s0 + rel, 0, maxIdx)
+                    let outL = Double(b.left[outIdx]) / 32768.0
+                    let outR = outIdx < b.right.count ? Double(b.right[outIdx]) / 32768.0 : outL
+                    let inL = Double(b.left[inIdx]) / 32768.0
+                    let inR = inIdx < b.right.count ? Double(b.right[inIdx]) / 32768.0 : inL
                     let u = (Double(i) + 0.5) / Double(2 * h)
                     let wIn = 0.5 * (1.0 - cos(Double.pi * u))
                     let wOut = 1.0 - wIn
-                    assembledL[dest] = srcL[idxOut] * wOut + srcL[idxIn] * wIn
-                    assembledR[dest] = srcR[idxOut] * wOut + srcR[idxIn] * wIn
+                    assembledL[dest] = outL * wOut + inL * wIn
+                    assembledR[dest] = outR * wOut + inR * wIn
                 }
             }
         }

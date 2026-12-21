@@ -489,9 +489,12 @@ public enum DrumTease {
         let srcLen = s1 - s0
         guard s0 >= 0, s1 <= b.frameCount, srcLen > 64 else { return }
 
-        // Extract clean bar or pure-DSP stereo HPSS percussive layer (Double precision, zero resampling).
+        // Extract clean bar or pure-DSP stereo HPSS percussive layer (Double precision, zero resampling),
+        // keeping real pre-roll and post-roll context for true overlap Hann crossfades at loop wraps.
         let srcL: [Double]
         let srcR: [Double]
+        let readContextL: (Int) -> Double
+        let readContextR: (Int) -> Double
         switch tease.mode {
         case .cleanDrumBar, .melodyIntro:
             var l = [Double](repeating: 0, count: srcLen)
@@ -502,6 +505,15 @@ public enum DrumTease {
             }
             srcL = l
             srcR = r
+            let maxIdx = max(0, b.frameCount - 1)
+            readContextL = { relFromStart in
+                let idx = Math.clamp(s0 + relFromStart, 0, maxIdx)
+                return Double(b.left[idx]) / 32768.0
+            }
+            readContextR = { relFromStart in
+                let idx = Math.clamp(s0 + relFromStart, 0, maxIdx)
+                return Double(b.right[idx]) / 32768.0
+            }
         case .hpssPercussive:
             let pad = Math.iround(0.5 * sr)
             let p0 = max(0, s0 - pad)
@@ -519,6 +531,13 @@ public enum DrumTease {
             let off = s0 - p0
             srcL = Array(percL[off..<(off + srcLen)])
             srcR = Array(percR[off..<(off + srcLen)])
+            let maxP = max(0, pLen - 1)
+            readContextL = { relFromStart in
+                percL[Math.clamp(off + relFromStart, 0, maxP)]
+            }
+            readContextR = { relFromStart in
+                percR[Math.clamp(off + relFromStart, 0, maxP)]
+            }
         }
 
         // Assemble downbeat-locked repeated loop buffer with 4 ms raised-cosine Hann splices.
@@ -570,13 +589,11 @@ public enum DrumTease {
                     let dest = start + i
                     guard dest >= 0, dest < assembledL.count else { continue }
                     let rel = i - h
-                    let idxOut = positiveMod(srcLen + rel, srcLen)
-                    let idxIn = positiveMod(rel, srcLen)
                     let u = (Double(i) + 0.5) / Double(2 * h)
                     let wIn = 0.5 * (1 - cos(Double.pi * u))
                     let wOut = 1 - wIn
-                    assembledL[dest] = srcL[idxOut] * wOut + srcL[idxIn] * wIn
-                    assembledR[dest] = srcR[idxOut] * wOut + srcR[idxIn] * wIn
+                    assembledL[dest] = readContextL(srcLen + rel) * wOut + readContextL(rel) * wIn
+                    assembledR[dest] = readContextR(srcLen + rel) * wOut + readContextR(rel) * wIn
                 }
             }
         }
