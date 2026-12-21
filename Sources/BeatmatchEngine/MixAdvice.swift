@@ -26,6 +26,8 @@ public struct MixRequest: Sendable, Equatable {
     public var rampBars: Int
     public var cutFinishBeat: Int
     public var bassSwapBeat: Int
+    public var loopDisabled: Bool?
+    public var staggeredEQExit: Bool?
     public var order: [Int]
 
     public init(
@@ -34,6 +36,8 @@ public struct MixRequest: Sendable, Equatable {
         rampBars: Int,
         cutFinishBeat: Int,
         bassSwapBeat: Int,
+        loopDisabled: Bool? = nil,
+        staggeredEQExit: Bool? = nil,
         order: [Int] = []
     ) {
         self.loopStartBeat = loopStartBeat
@@ -41,6 +45,8 @@ public struct MixRequest: Sendable, Equatable {
         self.rampBars = rampBars
         self.cutFinishBeat = cutFinishBeat
         self.bassSwapBeat = bassSwapBeat
+        self.loopDisabled = loopDisabled
+        self.staggeredEQExit = staggeredEQExit
         self.order = order
     }
 }
@@ -163,36 +169,56 @@ public enum SuggestionGate {
             adjustments.append(MixAdjustment(field: "high", requested: Int(parameters.highHz.rounded()), used: 4000, reason: "crossover"))
             parameters.highHz = 4000
         }
-        let bars = snapBars(request.loopBars)
-        if bars != request.loopBars {
-            adjustments.append(MixAdjustment(field: "loopBars", requested: request.loopBars, used: bars, reason: "not-2-or-4"))
-        }
-        let sameLength = listed.filter { $0.bars == bars && fits($0, grid: outgoingGrid, frames: outgoingFrames) }
+        let straightHandoff = request.loopDisabled == true
         let chosen: LoopOffer?
-        if let exact = sameLength.first(where: { $0.startBeat == request.loopStartBeat }) {
-            chosen = exact
-        } else if let nearest = sameLength.min(by: { abs($0.startBeat - request.loopStartBeat) < abs($1.startBeat - request.loopStartBeat) }) {
-            chosen = nearest
-            adjustments.append(MixAdjustment(field: "loop", requested: request.loopStartBeat, used: nearest.startBeat, reason: "not-clean"))
-        } else if let fallback = listed.filter({ fits($0, grid: outgoingGrid, frames: outgoingFrames) }).min(by: { lhs, rhs in
-            if lhs.bars != rhs.bars { return lhs.bars > rhs.bars }
-            return abs(lhs.startBeat - request.loopStartBeat) < abs(rhs.startBeat - request.loopStartBeat)
-        }) {
-            chosen = fallback
-            adjustments.append(MixAdjustment(field: "loop", requested: request.loopStartBeat, used: fallback.startBeat, reason: "not-clean"))
-            if fallback.bars != bars {
-                adjustments.append(MixAdjustment(field: "loopBars", requested: bars, used: fallback.bars, reason: "not-2-or-4"))
-            }
-        } else {
-            chosen = nil
-        }
-        if let chosen {
-            parameters.loopStartBeat = chosen.startBeat
-            parameters.loopBars = chosen.bars
-        } else {
-            parameters.loopStartBeat = nil
+        if straightHandoff {
+            parameters.loopDisabled = true
             parameters.loopBars = nil
-            adjustments.append(MixAdjustment(field: "loop", requested: request.loopStartBeat, used: -1, reason: "none"))
+            parameters.loopLengthBeats = nil
+            let anchor = straightHandoffAnchorBeat(
+                requested: request.loopStartBeat,
+                grid: outgoingGrid,
+                frames: outgoingFrames
+            )
+            parameters.loopStartBeat = anchor
+            chosen = nil
+        } else {
+            if let explicitLoopOff = request.loopDisabled {
+                parameters.loopDisabled = explicitLoopOff
+            }
+            let bars = snapBars(request.loopBars)
+            if bars != request.loopBars {
+                adjustments.append(MixAdjustment(field: "loopBars", requested: request.loopBars, used: bars, reason: "not-2-or-4"))
+            }
+            let sameLength = listed.filter { $0.bars == bars && fits($0, grid: outgoingGrid, frames: outgoingFrames) }
+            if let exact = sameLength.first(where: { $0.startBeat == request.loopStartBeat }) {
+                chosen = exact
+            } else if let nearest = sameLength.min(by: { abs($0.startBeat - request.loopStartBeat) < abs($1.startBeat - request.loopStartBeat) }) {
+                chosen = nearest
+                adjustments.append(MixAdjustment(field: "loop", requested: request.loopStartBeat, used: nearest.startBeat, reason: "not-clean"))
+            } else if let fallback = listed.filter({ fits($0, grid: outgoingGrid, frames: outgoingFrames) }).min(by: { lhs, rhs in
+                if lhs.bars != rhs.bars { return lhs.bars > rhs.bars }
+                return abs(lhs.startBeat - request.loopStartBeat) < abs(rhs.startBeat - request.loopStartBeat)
+            }) {
+                chosen = fallback
+                adjustments.append(MixAdjustment(field: "loop", requested: request.loopStartBeat, used: fallback.startBeat, reason: "not-clean"))
+                if fallback.bars != bars {
+                    adjustments.append(MixAdjustment(field: "loopBars", requested: bars, used: fallback.bars, reason: "not-2-or-4"))
+                }
+            } else {
+                chosen = nil
+            }
+            if let chosen {
+                parameters.loopStartBeat = chosen.startBeat
+                parameters.loopBars = chosen.bars
+            } else {
+                parameters.loopStartBeat = nil
+                parameters.loopBars = nil
+                adjustments.append(MixAdjustment(field: "loop", requested: request.loopStartBeat, used: -1, reason: "none"))
+            }
+        }
+        if let staggered = request.staggeredEQExit {
+            parameters.staggeredEQExit = staggered
         }
 
         let ramp = min(16, max(1, request.rampBars))
@@ -213,9 +239,10 @@ public enum SuggestionGate {
         let measuredLast = incomingBeats.map(\.index).max() ?? (cut + 8)
         let frameLast = Int(Double(incomingFrames) / incomingGrid.sampleRate / max(incomingGrid.period, 0.001)) - 1
         let lastBeat = max(cut + 4, min(measuredLast, max(cut + 4, frameLast)))
+        let swapEarliest = (parameters.staggeredEQExit == true || straightHandoff) ? (entry + 4) : max(entry + 4, cut)
         let swap = snappedSwap(
             requested: request.bassSwapBeat,
-            earliest: max(entry + 4, cut),
+            earliest: swapEarliest,
             downbeat: incomingGrid.downbeatMod4,
             lastBeat: lastBeat
         )
@@ -238,7 +265,7 @@ public enum SuggestionGate {
         return MixDecision(
             parameters: parameters,
             adjustments: adjustments,
-            accepted: chosen != nil,
+            accepted: straightHandoff || chosen != nil,
             offers: listed,
             order: order,
             orderAccepted: orderOK || songCount <= 1
@@ -297,6 +324,25 @@ public enum SuggestionGate {
         return best
     }
 
+    private static func straightHandoffAnchorBeat(requested: Int, grid: BeatGrid, frames: Int) -> Int {
+        guard grid.period > 0, grid.sampleRate > 0 else { return max(0, requested) }
+        let duration = Double(frames) / grid.sampleRate
+        let minBeat = max(0, Int(ceil(-grid.c0 / grid.period)))
+        let maxBeat = max(minBeat, Int(floor((duration - grid.c0) / grid.period)) - 4)
+        let down = positiveMod(grid.downbeatMod4, 4)
+        let base: Int
+        if requested >= minBeat && requested <= maxBeat {
+            base = requested
+        } else {
+            let targetSec = max(grid.c0, duration - 12.0)
+            base = min(maxBeat, max(minBeat, Int(((targetSec - grid.c0) / grid.period).rounded())))
+        }
+        var snapped = base - positiveMod(base - down, 4)
+        if snapped < minBeat { snapped += 4 }
+        if snapped > maxBeat { snapped -= 4 }
+        return min(maxBeat, max(minBeat, snapped))
+    }
+
     private static func positiveMod(_ value: Int, _ modulus: Int) -> Int {
         let m = value % modulus
         return m >= 0 ? m : m + modulus
@@ -330,14 +376,17 @@ public enum MixBrief {
         let durationB = Double(incoming.grid.indices.count) * incoming.grid.period
         let bandsA = bandLine(SongPortrait(bars: outgoingBars, keyName: outgoingKey).meanBands)
         let bandsB = bandLine(SongPortrait(bars: incomingBars, keyName: incomingKey).meanBands)
+        let stretchPct = TransitionPlanner.octaveFoldedStretch(periodA: outgoing.grid.period, periodB: incoming.grid.period) * 100.0
+        let bAtmospheric = TransitionPlanner.isBeatlessAtmosphericIntro(incomingMeasurements: incoming.measurements, entry: max(0, parameters.bEntryBeat))
         let header = """
         Pair \(outgoingName) -> \(incomingName)
         A bpm \(format(outgoing.grid.bpm)) dur \(BarText.clock(durationA)) key \(outgoingKey) bands \(bandsA)
         B bpm \(format(incoming.grid.bpm)) dur \(BarText.clock(durationB)) key \(incomingKey) bands \(bandsB)
-        Loops (2 or 4 bars only): \(offerText.isEmpty ? "none" : offerText)
+        Tempo stretch: \(String(format: "%.1f", stretchPct))% | B atmospheric intro: \(bAtmospheric ? "yes" : "no")
+        Loops (2 or 4 bars only, or loopDisabled=true for straight handoff): \(offerText.isEmpty ? "none" : offerText)
         B first melodic beat: \(firstText)
         A rhythm-only bars: \(rhythm)
-        Rules: choose a listed loop, ramp 1-16 bars and it finishes as B enters, cut A above 200 Hz before the first melodic beat, one bass swap on a B downbeat after the cut. B is never stretched. Same sample rate, no limiter.
+        Rules: choose a listed loop OR set loopDisabled=true with staggeredEQExit=true, 2-4 bar ramp, early bass swap (8-12) when A has no clean loop/sparse outro, stretch >8%, or B has an atmospheric beatless intro. Use staggeredEQExit=true whenever tonal/melodic layers overlap. B is never stretched.
         Bands that are high in both songs during the overlap will mask. Bass in both is double bass. Distant keys clash. w and c describe width and phase.
         """
         var budget = characterBudget - header.count - 8
@@ -442,7 +491,7 @@ public enum MixClock {
                 aStart: cursor,
                 loopStartBeat: loop.startBeat,
                 loopBeats: loop.lengthBeats,
-                loopDisabled: settings.loopDisabled == true,
+                loopDisabled: plan.effectiveLoopDisabled(for: settings),
                 loopStartTrimMs: settings.loopStartTrimMs ?? 0,
                 loopEndTrimMs: settings.loopEndTrimMs ?? 0,
                 rampBeats: plan.rampBeats,
@@ -453,8 +502,8 @@ public enum MixClock {
                 phraseCutoffBeat: plan.phraseCutoffBeat,
                 vocalGuard: plan.vocalGuard,
                 manualCutActive: settings.aCutFinishBeat != nil,
-                extendCutByOneLoop: (settings.loopDisabled != true) && (settings.loopReverseMode == .forwardThenReverse),
-                staggeredEQExit: settings.staggeredEQExit == true,
+                extendCutByOneLoop: (!plan.effectiveLoopDisabled(for: settings)) && (settings.loopReverseMode == .forwardThenReverse),
+                staggeredEQExit: plan.effectiveStaggeredEQExit(for: settings),
                 bShiftSamples: 0,
                 lowHz: settings.lowHz,
                 highHz: settings.highHz,

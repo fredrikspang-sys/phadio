@@ -10,6 +10,8 @@ struct TransitionDraft {
     var rampBars: Int
     var cutFinishBeat: Int
     var bassSwapBeat: Int
+    var loopDisabled: Bool
+    var staggeredEQExit: Bool
     var explanation: String
 }
 
@@ -61,10 +63,12 @@ enum OnDeviceMixAssistant {
     private static let responseTimeoutSeconds: UInt64 = 30
 
     private static let role = """
-    Mix assistant. Pick loop, ramp, cut and bass swap only from the prompt.
+    Mix assistant. Pick loop (or straight handoff), 3-band exit, ramp, cut and bass swap only from the prompt.
     Loops: 2 or 4 bars. Ramp finishes as B enters. B is never stretched.
-    Cut A above 200 Hz before B's first melodic beat. One bass swap on a B downbeat after cut.
-    Short Norwegian explanations, no emoji, no artist names.
+    Set loopDisabled=true (straight handoff) + staggeredEQExit=true + short ramp (2-4 bars) + early bass swap (beat 8-12) when Track A has a sparse/polyrhythmic outro, tempo stretch >8%, or Track B has a beatless atmospheric intro.
+    Set staggeredEQExit=true whenever tonal/melodic layers overlap during the blend.
+    Otherwise cut A above 200 Hz before B's first melodic beat and place one bass swap on a B downbeat at or after cut.
+    Follow any saved user style examples in the prompt. Short Norwegian explanations, no emoji, no artist names.
     """
 
     static func availabilityText() -> String {
@@ -93,6 +97,8 @@ enum OnDeviceMixAssistant {
             rampBars: try content.value(Int.self, forProperty: "rampBars"),
             cutFinishBeat: try content.value(Int.self, forProperty: "cutFinishBeat"),
             bassSwapBeat: try content.value(Int.self, forProperty: "bassSwapBeat"),
+            loopDisabled: (try? content.value(Bool.self, forProperty: "loopDisabled")) ?? false,
+            staggeredEQExit: (try? content.value(Bool.self, forProperty: "staggeredEQExit")) ?? false,
             explanation: try content.value(String.self, forProperty: "explanation")
         )
     }
@@ -191,13 +197,15 @@ enum OnDeviceMixAssistant {
     private static func transitionSchema() throws -> GenerationSchema {
         try GenerationSchema(root: DynamicGenerationSchema(
             name: "TransitionDraft",
-            description: "One transition using listed beats and bars.",
+            description: "One transition using listed beats and bars, or straight handoff with loopDisabled.",
             properties: [
-                integer("loopStartBeat", "Listed clean loop start beat"),
+                integer("loopStartBeat", "Listed clean loop start beat, or tail downbeat when loopDisabled=true"),
                 integer("loopBars", "Loop length in bars, 2 or 4", range: 2...4),
-                integer("rampBars", "Tempo ramp in bars finishing at B entry", range: 1...16),
+                integer("rampBars", "Tempo ramp in bars finishing at B entry (2-4 for straight handoff)", range: 1...16),
                 integer("cutFinishBeat", "B beat where A cut above 200 Hz finishes"),
-                integer("bassSwapBeat", "B downbeat for single bass swap after cut"),
+                integer("bassSwapBeat", "B downbeat for single bass swap (8-12 for straight handoff/3-band exit)"),
+                boolean("loopDisabled", "True for straight atmospheric handoff without loop (sparse outro, >8% stretch, or beatless B intro)"),
+                boolean("staggeredEQExit", "True for staggered 3-band Track A exit (Bass->Highs->Mids) on straight handoffs or overlapping melodies"),
                 text("explanation", "2-3 short Norwegian sentences, no emoji, no artist names")
             ]
         ), dependencies: [])
@@ -279,6 +287,14 @@ enum OnDeviceMixAssistant {
             name: name,
             description: description,
             schema: DynamicGenerationSchema(type: String.self)
+        )
+    }
+
+    private static func boolean(_ name: String, _ description: String) -> DynamicGenerationSchema.Property {
+        DynamicGenerationSchema.Property(
+            name: name,
+            description: description,
+            schema: DynamicGenerationSchema(type: Bool.self)
         )
     }
 }

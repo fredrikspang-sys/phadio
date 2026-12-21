@@ -701,13 +701,19 @@ struct TopMixerBar: View {
     }
 
     private func staggeredExitPill(from: SongItem, to: SongItem, settings: TransitionParameters) -> some View {
-        let on = settings.staggeredEQExit == true
+        let plan = model.plan(from: from, to: to)
+        let on = plan?.effectiveStaggeredEQExit(for: settings) ?? (settings.staggeredEQExit == true)
+        let isAutoOn = settings.staggeredEQExit == nil && (plan?.autoStaggeredEQExit == true)
         return Button(action: {
             model.recordUndo(from: from, to: to)
-            model.binding(from: from, to: to).wrappedValue.staggeredEQExit = on ? nil : true
+            if on {
+                model.binding(from: from, to: to).wrappedValue.staggeredEQExit = (plan?.autoStaggeredEQExit == true) ? false : nil
+            } else {
+                model.binding(from: from, to: to).wrappedValue.staggeredEQExit = true
+            }
             clearMeasurementsOnEnd(from: from, to: to)(false)
         }) {
-            Text(on ? lang.t("3-bånds ut: På •", "3-Band Exit: On •") : lang.t("3-bånds ut", "3-Band Exit"))
+            Text(isAutoOn ? lang.t("3-bånds ut: Auto •", "3-Band Exit: Auto •") : (on ? lang.t("3-bånds ut: På •", "3-Band Exit: On •") : lang.t("3-bånds ut", "3-Band Exit")))
                 .font(.system(size: 10, weight: .semibold))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
@@ -722,7 +728,7 @@ struct TopMixerBar: View {
     }
 
     private func reverseLoopPill(from: SongItem, to: SongItem, settings: TransitionParameters) -> some View {
-        let loopOff = settings.loopDisabled == true
+        let loopOff = model.plan(from: from, to: to)?.effectiveLoopDisabled(for: settings) ?? (settings.loopDisabled == true)
         let mode: LoopReverseMode = loopOff ? .off : settings.loopReverseMode
         let active = mode != .off
         let label: String
@@ -1073,7 +1079,7 @@ final class TeaserStateCache: @unchecked Sendable {
     func state(from: SongItem, to: SongItem, settings: TransitionParameters, plan: TransitionPlan?) -> TeaserProbe.State {
         if settings.teaserDisabled == true { return .disabled }
         guard let plan, let a = from.analysis, let b = to.analysis else { return .none }
-        let key = "\(from.url.path)|\(to.url.path)|\(plan.entryBeat)|\(plan.rampBeats)|\(plan.loop?.startBeat ?? -1)|\(plan.loop?.lengthBeats ?? -1)|\(plan.swapBeat)|\(plan.melodicClashCut)|\(plan.vocalGuard != nil)|\(settings.loopDisabled == true)|\(settings.staggeredEQExit == true)|\(settings.aCutFinishBeat ?? -1)|\(settings.tonalityDB)|\(settings.melodicMarginDB)|\(settings.highMarginDB)"
+        let key = "\(from.url.path)|\(to.url.path)|\(plan.entryBeat)|\(plan.rampBeats)|\(plan.loop?.startBeat ?? -1)|\(plan.loop?.lengthBeats ?? -1)|\(plan.swapBeat)|\(plan.melodicClashCut)|\(plan.vocalGuard != nil)|\(plan.effectiveLoopDisabled(for: settings))|\(plan.effectiveStaggeredEQExit(for: settings))|\(settings.aCutFinishBeat ?? -1)|\(settings.tonalityDB)|\(settings.melodicMarginDB)|\(settings.highMarginDB)"
         lock.lock()
         if let hit = cache[key] { lock.unlock(); return hit }
         lock.unlock()

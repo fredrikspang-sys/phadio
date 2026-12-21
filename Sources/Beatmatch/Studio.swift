@@ -234,7 +234,8 @@ extension PlaylistModel {
         _ = drafted
         assistantBusy = true
         assistantNote = L("Spør modellen om denne overgangen…", "Asking the model about this transition…")
-        let prompt = brief + "\n" + intensityContext()
+        let examples = styleExamples(excluding: key)
+        let prompt = [brief, intensityContext(), examples].filter { !$0.isEmpty }.joined(separator: "\n")
         Task { @MainActor in
             defer { self.assistantBusy = false }
             let result = await Self.modelTransition(prompt: prompt)
@@ -257,7 +258,7 @@ extension PlaylistModel {
         let settings = settings(from: from, to: to)
         let facts = """
         \(brief)
-        Current choices: loop \(settings.loopDisabled == true ? "off (straight blend)" : "beat \(settings.loopStartBeat.map(String.init) ?? "auto") bars \(settings.loopBars.map(String.init) ?? "auto")"), ramp \(settings.rampBars) bars, cut beat \(settings.aCutFinishBeat.map(String.init) ?? "auto"), bass swap \(settings.bassSwapBeat.map(String.init) ?? "auto").
+        Current choices: loop \(settings.loopDisabled == true ? "off (straight blend)" : "beat \(settings.loopStartBeat.map(String.init) ?? "auto") bars \(settings.loopBars.map(String.init) ?? "auto")"), 3-band exit \(settings.staggeredEQExit == true ? "on" : "auto/off"), ramp \(settings.rampBars) bars, cut beat \(settings.aCutFinishBeat.map(String.init) ?? "auto"), bass swap \(settings.bassSwapBeat.map(String.init) ?? "auto").
         \(intensityContext())
         Explain these choices in Norwegian from the numbers only.
         """
@@ -319,11 +320,15 @@ extension PlaylistModel {
         }
         var merged = decision.parameters
         let previous = parameters[key]
-        merged.loopDisabled = previous?.loopDisabled
+        if merged.loopDisabled == nil {
+            merged.loopDisabled = previous?.loopDisabled
+        }
         merged.teaserDisabled = previous?.teaserDisabled
         merged.aLoopLowpass = previous?.aLoopLowpass
-        merged.staggeredEQExit = previous?.staggeredEQExit
-        merged.loopReverseMode = previous?.loopReverseMode ?? .off
+        if merged.staggeredEQExit == nil {
+            merged.staggeredEQExit = previous?.staggeredEQExit
+        }
+        merged.loopReverseMode = merged.loopDisabled == true ? .off : (previous?.loopReverseMode ?? .off)
         merged.reverseLoopFadeToCut = previous?.reverseLoopFadeToCut ?? false
         parameters[key] = merged
         measurements[key] = nil
@@ -348,6 +353,8 @@ extension PlaylistModel {
             settings.aCutFinishBeat = decision.parameters.aCutFinishBeat
         case "swap":
             settings.bassSwapBeat = decision.parameters.bassSwapBeat
+        case "staggeredEQExit":
+            settings.staggeredEQExit = decision.parameters.staggeredEQExit
         default:
             return
         }
@@ -372,6 +379,8 @@ extension PlaylistModel {
             decision.parameters.aCutFinishBeat = settings.aCutFinishBeat
         case "swap":
             decision.parameters.bassSwapBeat = settings.bassSwapBeat
+        case "staggeredEQExit":
+            decision.parameters.staggeredEQExit = settings.staggeredEQExit
         default:
             return
         }
@@ -1102,7 +1111,7 @@ extension PlaylistModel {
         let loopLenOverride = settings.loopLengthBeats ?? -1
         let loopStartTrim = settings.loopStartTrimMs ?? 0
         let loopEndTrim = settings.loopEndTrimMs ?? 0
-        return "mix|\(from.url.path)|\(to.url.path)|\(from.audio.frameCount)|\(to.audio.frameCount)|\(from.audio.sampleRate)|\(settings.loopDisabled == true)|\(loopStart)|\(loopLen)|\(loopLenOverride)|\(loopStartTrim)|\(loopEndTrim)|\(plan.rampBeats)|\(plan.entryBeat)|\(plan.cutStartBeat)|\(plan.cutEndBeat)|\(plan.swapBeat)|\(plan.melodicClashCut)|\(plan.phraseCutoffBeat ?? -1)|\(plan.vocalGuard != nil)|\(settings.tonalityDB)|\(settings.melodicMarginDB)|\(settings.highMarginDB)|\(settings.lowHz)|\(settings.highHz)|\(settings.aFaderDB)|\(settings.bGainDB)|\(settings.ceilingDBTP)|\(settings.echoCutOffsetBeats)|\(settings.teaserDisabled == true)|\(settings.aLoopLowpass == true)|\(settings.staggeredEQExit == true)|\(settings.loopReverseMode.rawValue)|\(settings.reverseLoopFadeToCut)|\(settings.aTransitionStems ?? .allOn)|\(settings.bTransitionStems ?? .allOn)|\(settings.aStemFades ?? .defaultFast)|\(settings.bStemFades ?? .defaultFast)|\(barsBefore)|\(barsAfter)"
+        return "mix|\(from.url.path)|\(to.url.path)|\(from.audio.frameCount)|\(to.audio.frameCount)|\(from.audio.sampleRate)|\(plan.effectiveLoopDisabled(for: settings))|\(loopStart)|\(loopLen)|\(loopLenOverride)|\(loopStartTrim)|\(loopEndTrim)|\(plan.rampBeats)|\(plan.entryBeat)|\(plan.cutStartBeat)|\(plan.cutEndBeat)|\(plan.swapBeat)|\(plan.melodicClashCut)|\(plan.phraseCutoffBeat ?? -1)|\(plan.vocalGuard != nil)|\(settings.tonalityDB)|\(settings.melodicMarginDB)|\(settings.highMarginDB)|\(settings.lowHz)|\(settings.highHz)|\(settings.aFaderDB)|\(settings.bGainDB)|\(settings.ceilingDBTP)|\(settings.echoCutOffsetBeats)|\(settings.teaserDisabled == true)|\(settings.aLoopLowpass == true)|\(plan.effectiveStaggeredEQExit(for: settings))|\(settings.loopReverseMode.rawValue)|\(settings.reverseLoopFadeToCut)|\(settings.aTransitionStems ?? .allOn)|\(settings.bTransitionStems ?? .allOn)|\(settings.aStemFades ?? .defaultFast)|\(settings.bStemFades ?? .defaultFast)|\(barsBefore)|\(barsAfter)"
     }
 
     private func auditionCacheKey(from: SongItem, to: SongItem?, spec: AuditionSpec) -> String {
@@ -1278,7 +1287,9 @@ extension PlaylistModel {
                 loopBars: draft.loopBars,
                 rampBars: draft.rampBars,
                 cutFinishBeat: draft.cutFinishBeat,
-                bassSwapBeat: draft.bassSwapBeat
+                bassSwapBeat: draft.bassSwapBeat,
+                loopDisabled: draft.loopDisabled,
+                staggeredEQExit: draft.staggeredEQExit
             ),
             current: current,
             outgoingBeats: a.classified(current.thresholds),
@@ -1296,6 +1307,35 @@ extension PlaylistModel {
         } else {
             assistantNote = decision.adjustments.map(Self.adjustmentLine).joined(separator: " ")
         }
+    }
+
+    /// Compact style examples ("fasit") extracted from the user's saved transitions so the
+    /// on-device model learns preferred patterns (Loop Off, 3-Band Exit, non-zero B entry, stem mutes)
+    /// while staying well inside Apple's 4096-token context window.
+    func styleExamples(excluding currentKey: String, maxCount: Int = 5) -> String {
+        var rows: [(score: Int, line: String)] = []
+        for (key, p) in parameters where key != currentKey {
+            let loopOff = p.loopDisabled == true
+            let eq3 = p.staggeredEQExit == true
+            let skipIntro = p.bEntryBeat > 0
+            let stemsA = p.aTransitionStems?.anyMuted == true
+            let stemsB = p.bTransitionStems?.anyMuted == true
+            let score = (loopOff ? 3 : 0) + (eq3 ? 2 : 0) + (skipIntro ? 2 : 0) + ((stemsA || stemsB) ? 1 : 0)
+            guard score > 0 else { continue }
+            var parts: [String] = []
+            parts.append(loopOff ? "loopOff" : "loop\(p.loopBars ?? 2)b")
+            if eq3 { parts.append("3bandEQ") }
+            if skipIntro { parts.append("bEntry=\(p.bEntryBeat)") }
+            parts.append("ramp=\(p.rampBars)")
+            if let swap = p.bassSwapBeat { parts.append("swap=\(swap)") }
+            if let cut = p.aCutFinishBeat { parts.append("cut=\(cut)") }
+            if stemsA { parts.append("muteAStems") }
+            if stemsB { parts.append("muteBStems") }
+            rows.append((score, "- " + parts.joined(separator: " ")))
+        }
+        guard !rows.isEmpty else { return "" }
+        let picked = rows.sorted { $0.score > $1.score }.prefix(maxCount).map(\.line)
+        return "User style examples:\n" + picked.joined(separator: "\n")
     }
 
     private func vocalByBeat(for song: SongItem) -> [Int: Double] {
@@ -1550,6 +1590,8 @@ struct TransitionDraftBox: Sendable {
     var rampBars: Int
     var cutFinishBeat: Int
     var bassSwapBeat: Int
+    var loopDisabled: Bool
+    var staggeredEQExit: Bool
     var explanation: String
 }
 
@@ -1581,6 +1623,8 @@ extension PlaylistModel {
                     rampBars: draft.rampBars,
                     cutFinishBeat: draft.cutFinishBeat,
                     bassSwapBeat: draft.bassSwapBeat,
+                    loopDisabled: draft.loopDisabled,
+                    staggeredEQExit: draft.staggeredEQExit,
                     explanation: draft.explanation
                 ))
             } catch {

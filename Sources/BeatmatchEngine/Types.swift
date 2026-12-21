@@ -436,6 +436,12 @@ public struct TransitionPlan: Sendable {
     /// Adaptive on-beat melodic-clash cut: when both A's loop and B's opening carry strong
     /// non-vocal melodies, cut A's mids/highs crisply on tB0 and bring B's mids/highs in on tB0.
     public var melodicClashCut: Bool
+    /// Automatic straight atmospheric handoff (Loop = Off) when Track A has a sparse/polyrhythmic
+    /// outro and either tempo stretch > 8% or Track B has a beatless atmospheric intro.
+    public var autoLoopDisabled: Bool
+    /// Automatic staggered 3-band Track A exit (Bass -> Highs -> Mids) for straight handoffs
+    /// or overlapping tonal transitions when the user has not explicitly overridden staggeredEQExit.
+    public var autoStaggeredEQExit: Bool
     public var warnings: [String]
     public var refused: Bool
     public var refusal: String?
@@ -451,6 +457,8 @@ public struct TransitionPlan: Sendable {
         phraseCutoffBeat: Int? = nil,
         vocalGuard: VocalGuard? = nil,
         melodicClashCut: Bool = false,
+        autoLoopDisabled: Bool = false,
+        autoStaggeredEQExit: Bool = false,
         warnings: [String],
         refused: Bool,
         refusal: String?
@@ -465,9 +473,23 @@ public struct TransitionPlan: Sendable {
         self.phraseCutoffBeat = phraseCutoffBeat
         self.vocalGuard = vocalGuard
         self.melodicClashCut = melodicClashCut
+        self.autoLoopDisabled = autoLoopDisabled
+        self.autoStaggeredEQExit = autoStaggeredEQExit
         self.warnings = warnings
         self.refused = refused
         self.refusal = refusal
+    }
+
+    /// Effective Loop Off state: explicit user setting wins over automatic straight handoff.
+    public func effectiveLoopDisabled(for parameters: TransitionParameters) -> Bool {
+        if let explicit = parameters.loopDisabled { return explicit }
+        return autoLoopDisabled
+    }
+
+    /// Effective 3-Band Exit state: explicit user setting wins over automatic 3-band exit.
+    public func effectiveStaggeredEQExit(for parameters: TransitionParameters) -> Bool {
+        if let explicit = parameters.staggeredEQExit { return explicit }
+        return autoStaggeredEQExit
     }
 }
 

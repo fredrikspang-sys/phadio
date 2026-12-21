@@ -110,7 +110,7 @@ struct TimelinePane: View {
         let planned = model.plan(from: from, to: to)
         let tl = model.timeline(from: from, to: to)
         let grid = from.analysis?.grid
-        let isLoopOff = settings.loopDisabled == true
+        let isLoopOff = planned?.effectiveLoopDisabled(for: settings) ?? (settings.loopDisabled == true)
         let startBeat = settings.loopStartBeat ?? planned?.loop?.startBeat
         let lengthBeats = settings.loopLengthBeats ?? planned?.loop?.lengthBeats ?? ((settings.loopBars ?? 2) * 4)
         let startTrim = settings.loopStartTrimMs ?? 0
@@ -952,7 +952,7 @@ struct TimelinePane: View {
         // 2. A-track high/mid exit curve (staggered High -> Mid when staggeredEQExit == true)
         let aTop = aRect.minY + 6
         let aBot = aRect.maxY - 6
-        if settings.staggeredEQExit == true, let tHighEnd = timeline.staggerHighEnd, let tEnd = timeline.staggerEnd {
+        if let tHighEnd = timeline.staggerHighEnd, let tEnd = timeline.staggerEnd {
             var highCurve = Path()
             highCurve.move(to: CGPoint(x: aRect.minX, y: aTop))
             highCurve.addLine(to: CGPoint(x: x(timeline.swap), y: aTop))

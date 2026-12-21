@@ -61,7 +61,26 @@ struct AssistantPane: View {
     private func ghostButtons(_ decision: MixDecision) -> some View {
         let current = model.settings(from: from, to: to)
         VStack(alignment: .leading, spacing: 4) {
+            if decision.parameters.loopDisabled == true || decision.parameters.staggeredEQExit == true {
+                HStack(spacing: 6) {
+                    if decision.parameters.loopDisabled == true {
+                        Text(lang.t("Sløyfe: Av (rett overgang)", "Loop: Off (straight handoff)"))
+                            .font(.caption2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.secondary.opacity(0.18)))
+                    }
+                    if decision.parameters.staggeredEQExit == true {
+                        Text(lang.t("3-bånds ut: På", "3-Band Exit: On"))
+                            .font(.caption2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.teal.opacity(0.22)))
+                    }
+                }
+            }
             ghostRow(lang.t("Sløyfe", "Loop"), field: "loop", shown: decision.parameters.loopStartBeat != current.loopStartBeat || decision.parameters.loopBars != current.loopBars || decision.parameters.loopDisabled != current.loopDisabled)
+            ghostRow(lang.t("3-bånds ut", "3-Band Exit"), field: "staggeredEQExit", shown: decision.parameters.staggeredEQExit != current.staggeredEQExit)
             ghostRow(lang.t("Temporampe", "Tempo Ramp"), field: "ramp", shown: decision.parameters.rampBars != current.rampBars)
             ghostRow(lang.t("Kutt over 200 Hz", "Cut above 200 Hz"), field: "cut", shown: decision.parameters.aCutFinishBeat != current.aCutFinishBeat)
             ghostRow(lang.t("Bassbytte", "Bass Swap"), field: "swap", shown: decision.parameters.bassSwapBeat != current.bassSwapBeat)

@@ -322,7 +322,9 @@ struct PlaylistView: View {
             let s = model.settings(from: from, to: to)
             let bpmA = Int((60.0 / a.grid.period).rounded())
             let bpmB = Int((60.0 / b.grid.period).rounded())
-            let barsText = s.loopDisabled == true
+            let loopOff = plan?.effectiveLoopDisabled(for: s) ?? (s.loopDisabled == true)
+            let eq3On = plan?.effectiveStaggeredEQExit(for: s) ?? (s.staggeredEQExit == true)
+            let barsText = loopOff
                 ? lang.t("Av", "Off")
                 : (plan?.loop.map { lang.t("\($0.bars)t", "\($0.bars)b") } ?? "–")
             let teaserState = TeaserStateCache.shared.state(from: from, to: to, settings: s, plan: plan)
@@ -353,14 +355,14 @@ struct PlaylistView: View {
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Color.blue.opacity(0.22)))
                 }
-                if s.staggeredEQExit == true {
+                if eq3On {
                     Text("EQ3")
                         .font(.system(size: 9, weight: .semibold))
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Color.teal.opacity(0.24)))
                 }
-                if s.loopDisabled != true && s.loopReverseMode != .off {
+                if !loopOff && s.loopReverseMode != .off {
                     let revTag: String = {
                         switch s.loopReverseMode {
                         case .off: return ""
@@ -1022,7 +1024,10 @@ private struct TransitionPane: View {
 
     private func parameterForm(plan: TransitionPlan?) -> some View {
         let settings = settings
-        let autoLoopBarsLabel = plan?.loop.map { lang.t("Auto (\($0.bars)t)", "Auto (\($0.bars)b)") } ?? "Auto"
+        let autoLoopBarsLabel: String = {
+            if plan?.autoLoopDisabled == true { return lang.t("Auto (Av)", "Auto (Off)") }
+            return plan?.loop.map { lang.t("Auto (\($0.bars)t)", "Auto (\($0.bars)b)") } ?? "Auto"
+        }()
         let autoLoopStartLabel = plan?.loop.map { "Auto (\($0.startBeat))" } ?? "Auto"
         let autoCutLabel: String = {
             guard let plan else { return "Auto" }
@@ -1040,7 +1045,7 @@ private struct TransitionPane: View {
                         settings.wrappedValue.loopDisabled = true
                         settings.wrappedValue.loopLengthBeats = nil
                     } else {
-                        settings.wrappedValue.loopDisabled = nil
+                        settings.wrappedValue.loopDisabled = val == 0 ? nil : false
                         settings.wrappedValue.loopBars = val == 0 ? nil : val
                     }
                 }

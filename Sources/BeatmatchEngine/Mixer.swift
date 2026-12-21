@@ -54,7 +54,7 @@ public enum MixRenderer {
         if shift.clamped {
             warnings.append("The onset alignment wanted more than 40 ms. It was limited to 40 ms so a bad detection cannot shove the downbeat.")
         }
-        let loopOff = parameters.loopDisabled == true
+        let loopOff = plan.effectiveLoopDisabled(for: parameters)
         let effectiveReverseMode: LoopReverseMode = loopOff ? .off : parameters.loopReverseMode
         let geometry = try GeometryBuilder.build(
             sampleRate: sr,
@@ -77,7 +77,7 @@ public enum MixRenderer {
             vocalGuard: plan.vocalGuard,
             manualCutActive: parameters.aCutFinishBeat != nil,
             extendCutByOneLoop: effectiveReverseMode == .forwardThenReverse,
-            staggeredEQExit: parameters.staggeredEQExit == true,
+            staggeredEQExit: plan.effectiveStaggeredEQExit(for: parameters),
             bShiftSamples: shift.samples,
             lowHz: min(parameters.lowHz, parameters.highHz),
             highHz: max(parameters.lowHz, parameters.highHz),
@@ -465,8 +465,8 @@ public enum MixRenderer {
             geometry: geometry,
             origin: origin
         )
-        let reverseMode: LoopReverseMode = (parameters?.loopDisabled == true) ? .off : (parameters?.loopReverseMode ?? .off)
-        let staggeredExit = (parameters?.staggeredEQExit == true) && geometry.tStaggerEnd != nil && geometry.tStaggerHighEnd != nil
+        let reverseMode: LoopReverseMode = geometry.loopDisabled ? .off : (parameters?.loopReverseMode ?? .off)
+        let staggeredExit = geometry.tStaggerEnd != nil && geometry.tStaggerHighEnd != nil
         let tStaggerHighEnd = staggeredExit ? geometry.tStaggerHighEnd : nil
         let tStaggerExitEnd = staggeredExit ? geometry.tStaggerEnd : nil
         let swapKillTime = geometry.tSwap + 0.125 * geometry.periodB
