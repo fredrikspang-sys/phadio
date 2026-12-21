@@ -55,7 +55,7 @@ Phadio runs **100% locally on your Mac** with zero cloud subscriptions, zero ext
 - **On-device AI transition memory** (persisted, up to 10,000 examples) feeding the Apple Intelligence mix assistant.
 - **Set Player** window: low-CPU, display-synced VU, oscilloscope, spectrum and phase meters.
 - **Live waveforms**: CoreAudio timestamp-locked playhead, sub-pixel bars and cached Retina tiles; jog platters mirrored toward the center mixer.
-- **Localhost-only, token-authenticated HTTP/JSON control API**.
+- **Local Transition API**: localhost-only, token-authenticated HTTP/JSON API for inspecting and live-tuning transitions (see below).
 - **.phadio session Save/Load**, stem LRU cache, debounced session writes and many click/crackle fixes.
 
 ---
@@ -78,6 +78,37 @@ Phadio runs **100% locally on your Mac** with zero cloud subscriptions, zero ext
 - **Lossless 24-bit Live Master Recorder**: Record directly from the Master bus to native-rate 24-bit PCM WAV in `~/Music/Phadio-recordings/`.
 - **Native CoreMIDI** with MIDI Learn popover.
 - **Instant Bilingual UI (`NO | EN`)**: Defaults to English; switch live between English and Norwegian from the top bar or menu bar without restarting.
+
+---
+
+## Local Transition API
+
+Phadio can expose a small HTTP/JSON API so external tools, scripts or AI agents can inspect each transition bar by bar (A-outro / B-intro "portraits": low, percussive and melodic levels in dB, vocal presence and a tag per bar) and live-tune transitions in Prepare mode.
+
+**Binding & security**
+- Listens only on **127.0.0.1:47821** (loopback-only, Network.framework listener, zero idle CPU).
+- Every request needs **Authorization: Bearer <token>**. The 256-bit random token is stored in ~/Library/Application Support/Phadio/api.json (file mode 0600) and checked in constant time; wrong or missing token → 401.
+- Enable/disable via the **Local API** menu; **Rotate API Token** issues a new token. Request bodies are capped at 256 KB.
+- Strictly transitions-only: there are no endpoints that delete or write your audio files.
+
+**Endpoints**
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /v1/health | ok, app, pid, port |
+| GET | /v1/state | tracks, transition summaries, selectedIndex |
+| GET | /v1/transition/:index | parameters, plan, context, aOutroBars, bIntroBars |
+| PATCH | /v1/transition/:index | change transition parameters (JSON body) |
+| POST | /v1/transition/:index/select | select transition in the UI |
+| POST | /v1/transition/:index/audition | audition the transition |
+
+**Key PATCH fields** (null resets a field to automatic): loopDisabled, loopStartBeat, loopBars (1/2/4), loopReverseMode (off / reverse / forwardThenReverse), loopStartTrimMs and loopEndTrimMs (±500 ms), bEntryBeat, rampBars (0–16), bassSwapBeat, aCutFinishBeat, staggeredEQExit, aTransitionStems / bTransitionStems ({drums, bass, vocals, other} booleans), aFaderDB and bGainDB (−24…+12 dB), plus reset (true), clear (array of field names), select and audition (booleans). Unknown fields → 400.
+
+~~~bash
+curl -s -X PATCH http://127.0.0.1:47821/v1/transition/3 \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"loopBars": 2, "rampBars": 8, "audition": true}'
+~~~
 
 ---
 
