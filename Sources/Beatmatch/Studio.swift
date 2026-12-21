@@ -603,6 +603,7 @@ extension PlaylistModel {
     }
 
     func playShown(from: SongItem, to: SongItem?, at time: Double) {
+        FullSetPlayerWindowController.shared.stopIfPlaying()
         soloSongID = nil
         let bounds = contentBounds(from: from, to: to)
         var when = time
@@ -799,6 +800,7 @@ extension PlaylistModel {
     }
 
     func resumeAudition(from: SongItem, to: SongItem?) {
+        FullSetPlayerWindowController.shared.stopIfPlaying()
         if player.isHolding && !resumeByReplay {
             do {
                 try player.resume()
@@ -924,6 +926,7 @@ extension PlaylistModel {
     }
 
     private func playClip(_ clip: PreviewClip, at time: Double) {
+        FullSetPlayerWindowController.shared.stopIfPlaying()
         let count = min(clip.left.count, clip.right.count)
         guard count > 0, clip.sampleRate > 0 else {
             playing = false

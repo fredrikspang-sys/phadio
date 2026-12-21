@@ -20,6 +20,9 @@ struct BeatmatchApp: App {
                     .keyboardShortcut("r")
                     .disabled(model.songs.count < 2 || model.busy)
                 Divider()
+                Button(lang.t("Set-avspiller", "Set Player")) { FullSetPlayerWindowController.shared.open(model: model) }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+                    .disabled(model.songs.isEmpty)
                 Button(lang.t("Intensitetskurve", "Intensity Curve")) { IntensityWindowController.shared.open(model: model) }
                     .keyboardShortcut("i")
             }

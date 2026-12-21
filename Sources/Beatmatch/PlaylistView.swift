@@ -55,6 +55,16 @@ struct PlaylistView: View {
                 .help(lang.t("Åpne et lagret .phadio-sett (⌘O)", "Load a saved .phadio set (⌘O)"))
 
                 Button {
+                    FullSetPlayerWindowController.shared.open(model: model)
+                } label: {
+                    Label(lang.t("Set-avspiller", "Set Player"), systemImage: "play.square.stack")
+                }
+                .controlSize(.regular)
+                .fixedSize()
+                .disabled(model.songs.isEmpty)
+                .help(lang.t("Spill hele miksen i et eget vindu med VU og målere (⇧⌘P)", "Play the full set in a dedicated window with VU & meters (⇧⌘P)"))
+
+                Button {
                     IntensityWindowController.shared.open(model: model)
                 } label: {
                     Label(lang.t("Intensitetskurve", "Intensity Curve"), systemImage: "chart.xyaxis.line")
