@@ -433,6 +433,7 @@ extension PlaylistModel {
             reportSummaries[key] = nil
             approvedTransitions[key] = nil
         }
+        TeaserStateCache.shared.clear()
         auditionClip = nil
         auditionKey = ""
         previewClip = nil
@@ -692,6 +693,7 @@ extension PlaylistModel {
                 barsAfter: barsAfter
             )
             if auditionKey == key, let cached = auditionClip, covers(cached, time: when) {
+                PlaybackQueue.cancelLatest()
                 preparingToken = 0
                 playClip(cached, at: when)
                 replacePreparing(with: L("Spiller.", "Playing."))
@@ -754,6 +756,7 @@ extension PlaylistModel {
         let prepared = auditionSpec(from: from, to: to, bounds: bounds)
         let key = auditionCacheKey(from: from, to: to, spec: prepared.spec)
         if auditionKey == key, let cached = auditionClip {
+            PlaybackQueue.cancelLatest()
             preparingToken = 0
             playClip(cached, at: when)
             if prepared.mismatched { playbackError = Self.rateWarning }
@@ -761,6 +764,7 @@ extension PlaylistModel {
             return
         }
         if prepared.spec.playsSourceDirectly {
+            PlaybackQueue.cancelLatest()
             preparingToken = 0
             let clip = PreviewClip(
                 left: from.audio.left,
@@ -837,6 +841,7 @@ extension PlaylistModel {
     }
 
     func pauseAudition() {
+        PlaybackQueue.cancelLatest()
         playToken += 1
         bufferToken += 1
         preparingToken = 0

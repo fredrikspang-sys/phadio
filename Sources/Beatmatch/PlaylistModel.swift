@@ -1255,13 +1255,18 @@ final class PlaylistModel: ObservableObject {
     func flushSessionSave() {
         sessionSaveWorkItem?.cancel()
         sessionSaveWorkItem = nil
-        guard pendingSessionSave, restoringCount == 0 else { return }
-        pendingSessionSave = false
-        guard let data = encodeSessionData() else { return }
-        if data == lastWrittenSessionData { return }
-        lastWrittenSessionData = data
+        var dataToWrite: Data? = nil
+        if pendingSessionSave, restoringCount == 0 {
+            pendingSessionSave = false
+            if let data = encodeSessionData(), data != lastWrittenSessionData {
+                lastWrittenSessionData = data
+                dataToWrite = data
+            }
+        }
         let url = sessionURL()
+        // Always drain sessionIOQueue so any in-flight async write completes before termination.
         Self.sessionIOQueue.sync {
+            guard let data = dataToWrite else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }

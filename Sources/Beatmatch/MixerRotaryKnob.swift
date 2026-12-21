@@ -1073,7 +1073,7 @@ final class TeaserStateCache: @unchecked Sendable {
     func state(from: SongItem, to: SongItem, settings: TransitionParameters, plan: TransitionPlan?) -> TeaserProbe.State {
         if settings.teaserDisabled == true { return .disabled }
         guard let plan, let a = from.analysis, let b = to.analysis else { return .none }
-        let key = "\(from.url.path)|\(to.url.path)|\(plan.entryBeat)|\(plan.rampBeats)|\(plan.loop?.startBeat ?? -1)|\(plan.loop?.lengthBeats ?? -1)|\(plan.swapBeat)|\(plan.melodicClashCut)|\(plan.vocalGuard != nil)|\(settings.aCutFinishBeat ?? -1)|\(settings.tonalityDB)|\(settings.melodicMarginDB)|\(settings.highMarginDB)"
+        let key = "\(from.url.path)|\(to.url.path)|\(plan.entryBeat)|\(plan.rampBeats)|\(plan.loop?.startBeat ?? -1)|\(plan.loop?.lengthBeats ?? -1)|\(plan.swapBeat)|\(plan.melodicClashCut)|\(plan.vocalGuard != nil)|\(settings.loopDisabled == true)|\(settings.staggeredEQExit == true)|\(settings.aCutFinishBeat ?? -1)|\(settings.tonalityDB)|\(settings.melodicMarginDB)|\(settings.highMarginDB)"
         lock.lock()
         if let hit = cache[key] { lock.unlock(); return hit }
         lock.unlock()
@@ -1083,5 +1083,11 @@ final class TeaserStateCache: @unchecked Sendable {
         cache[key] = st
         lock.unlock()
         return st
+    }
+
+    func clear() {
+        lock.lock()
+        cache.removeAll()
+        lock.unlock()
     }
 }

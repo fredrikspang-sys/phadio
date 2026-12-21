@@ -465,12 +465,13 @@ public enum MixRenderer {
             geometry: geometry,
             origin: origin
         )
+        let reverseMode: LoopReverseMode = (parameters?.loopDisabled == true) ? .off : (parameters?.loopReverseMode ?? .off)
         let staggeredExit = (parameters?.staggeredEQExit == true) && geometry.tStaggerEnd != nil && geometry.tStaggerHighEnd != nil
         let tStaggerHighEnd = staggeredExit ? geometry.tStaggerHighEnd : nil
         let tStaggerExitEnd = staggeredExit ? geometry.tStaggerEnd : nil
         let swapKillTime = geometry.tSwap + 0.125 * geometry.periodB
         let phraseEndTime = geometry.tPhraseCutoff.map { max(swapKillTime, $0) } ?? swapKillTime
-        let baseEndTime = (parameters?.loopReverseMode == .forwardThenReverse || geometry.manualCutActive)
+        let baseEndTime = (reverseMode == .forwardThenReverse || geometry.manualCutActive)
             ? max(phraseEndTime, geometry.tCut1 + 0.125 * geometry.periodB)
             : phraseEndTime
         let endTime = tStaggerExitEnd.map { max(baseEndTime, $0 + 0.125 * geometry.periodB) } ?? baseEndTime
@@ -515,7 +516,6 @@ public enum MixRenderer {
                 windowBeats: 16
             )
         }()
-        let reverseMode: LoopReverseMode = (parameters?.loopDisabled == true) ? .off : (parameters?.loopReverseMode ?? .off)
         let reverseFadeActive = (reverseMode != .off) && (parameters?.reverseLoopFadeToCut == true)
         let tReverseCycleStart = RampClock.outputTime(
             beat: geometry.loopBeats,
