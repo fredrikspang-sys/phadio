@@ -105,7 +105,12 @@ public enum MixRenderer {
         } else {
             effectiveB = b
         }
-        let assembled = LoopAssembler.assemble(aLeft: effectiveA.left, aRight: effectiveA.right, geometry: geometry)
+        let assembled = LoopAssembler.assemble(
+            aLeft: effectiveA.left,
+            aRight: effectiveA.right,
+            geometry: geometry,
+            reverseLoop: parameters.reverseLoop
+        )
         let stretched = try stretcher.stretch(
             left: assembled.left,
             right: assembled.right,
@@ -482,7 +487,10 @@ public enum MixRenderer {
                 windowBeats: 16
             )
         }()
-        let melodicCut = plan.melodicClashCut && !geometry.manualCutActive && plan.vocalGuard == nil
+        let reverseFadeActive = (parameters?.reverseLoop == true) && (parameters?.reverseLoopFadeToCut == true)
+        let reverseFadeStart = geometry.tR
+        let reverseFadeEnd = geometry.tCut1 > geometry.tR + 1e-9 ? geometry.tCut1 : geometry.tR + geometry.periodB
+        let melodicCut = plan.melodicClashCut && !geometry.manualCutActive && plan.vocalGuard == nil && !reverseFadeActive
         let echoOffsetBeats = (parameters ?? TransitionParameters()).echoCutOffsetBeats
         let minEchoCut = max(Double(geometry.nAExact) / sr, geometry.tB0 - 8.0 * geometry.periodB)
         let maxEchoCut = min(Double(geometry.nBExact) / sr - 0.1 * geometry.periodB, geometry.tSwap - 0.1 * geometry.periodB)
@@ -582,8 +590,11 @@ public enum MixRenderer {
                     aRestRVal -= sub * aPercR[pIdx]
                 }
             }
-            var al = aSplitL.low[i] * aLowGain + aRestLVal * aRestGain * fader
-            var ar = aSplitR.low[i] * aLowGain + aRestRVal * aRestGain * fader
+            let reverseFade = reverseFadeActive
+                ? Curves.raisedCosine(time, reverseFadeStart, reverseFadeEnd, 1.0, 0.0)
+                : 1.0
+            var al = (aSplitL.low[i] * aLowGain + aRestLVal * aRestGain * fader) * reverseFade
+            var ar = (aSplitR.low[i] * aLowGain + aRestRVal * aRestGain * fader) * reverseFade
             if tIndex < geometry.nAExact {
                 al = aL[i]
                 ar = aR[i]
@@ -939,7 +950,8 @@ enum LoopAssembler {
     static func assemble(
         aLeft: [Int16],
         aRight: [Int16],
-        geometry: TransitionGeometry
+        geometry: TransitionGeometry,
+        reverseLoop: Bool = false
     ) -> (left: [Double], right: [Double]) {
         let x0 = geometry.x0
         let ls = geometry.loopStartSample
@@ -947,6 +959,7 @@ enum LoopAssembler {
         let length = geometry.loopLength
         let passes = max(1, geometry.passes)
         let h = Self.crossfadeHalf(sampleRate: geometry.sampleRate, loopLength: length)
+        let tailLen = max(geometry.tailSamples, h + 8)
         var left: [Double] = []
         var right: [Double] = []
         func take(_ from: Int, _ to: Int) {
@@ -955,12 +968,59 @@ enum LoopAssembler {
                 right.append(pcm(aRight, index))
             }
         }
-        take(x0, le)
-        if passes > 1 {
-            for _ in 0..<(passes - 1) { take(ls, le) }
+        if !reverseLoop {
+            take(x0, le)
+            if passes > 1 {
+                for _ in 0..<(passes - 1) { take(ls, le) }
+            }
+            take(ls, ls + tailLen)
+            guard h > 0 else { return (left, right) }
+            for k in 0..<passes {
+                let seam = (le - x0) + k * length
+                let start = seam - h
+                for i in 0..<(2 * h) {
+                    let dest = start + i
+                    guard dest >= 0, dest < left.count else { continue }
+                    let rel = i - h
+                    let u = (Double(i) + 0.5) / Double(2 * h)
+                    let wIn = 0.5 * (1 - cos(Double.pi * u))
+                    let wOut = 1 - wIn
+                    left[dest] = pcm(aLeft, le + rel) * wOut + pcm(aLeft, ls + rel) * wIn
+                    right[dest] = pcm(aRight, le + rel) * wOut + pcm(aRight, ls + rel) * wIn
+                }
+            }
+            return (left, right)
         }
-        take(ls, ls + max(geometry.tailSamples, h + 8))
+        // Reverse loop: keep pre-loop lead-in forward so nAExact and stretchLag stay bit-exact.
+        take(x0, ls)
+        for _ in 0..<passes {
+            for j in 0..<length {
+                let src = le - 1 - j
+                left.append(pcm(aLeft, src))
+                right.append(pcm(aRight, src))
+            }
+        }
+        if length > 0 {
+            for j in 0..<tailLen {
+                let src = le - 1 - (j % length)
+                left.append(pcm(aLeft, src))
+                right.append(pcm(aRight, src))
+            }
+        }
         guard h > 0 else { return (left, right) }
+        // Entry seam: forward lead-in -> first reversed loop cycle at ls - x0.
+        let entrySeam = ls - x0
+        for i in 0..<(2 * h) {
+            let dest = entrySeam - h + i
+            guard dest >= 0, dest < left.count else { continue }
+            let rel = i - h
+            let u = (Double(i) + 0.5) / Double(2 * h)
+            let wIn = 0.5 * (1 - cos(Double.pi * u))
+            let wOut = 1 - wIn
+            left[dest] = pcm(aLeft, ls + rel) * wOut + pcm(aLeft, le - 1 - rel) * wIn
+            right[dest] = pcm(aRight, ls + rel) * wOut + pcm(aRight, le - 1 - rel) * wIn
+        }
+        // Wrap seams between consecutive reversed cycles.
         for k in 0..<passes {
             let seam = (le - x0) + k * length
             let start = seam - h
@@ -971,8 +1031,8 @@ enum LoopAssembler {
                 let u = (Double(i) + 0.5) / Double(2 * h)
                 let wIn = 0.5 * (1 - cos(Double.pi * u))
                 let wOut = 1 - wIn
-                left[dest] = pcm(aLeft, le + rel) * wOut + pcm(aLeft, ls + rel) * wIn
-                right[dest] = pcm(aRight, le + rel) * wOut + pcm(aRight, ls + rel) * wIn
+                left[dest] = pcm(aLeft, ls - 1 - rel) * wOut + pcm(aLeft, le - 1 - rel) * wIn
+                right[dest] = pcm(aRight, ls - 1 - rel) * wOut + pcm(aRight, le - 1 - rel) * wIn
             }
         }
         return (left, right)

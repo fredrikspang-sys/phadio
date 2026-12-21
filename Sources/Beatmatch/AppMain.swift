@@ -15,13 +15,19 @@ struct BeatmatchApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button(lang.t("Legg til låter…", "Add Songs…")) { model.addFromPanel() }
-                    .keyboardShortcut("o")
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
                 Button(lang.t("Render miks…", "Render Mix…")) { model.renderPlaylistFromPanel() }
                     .keyboardShortcut("r")
                     .disabled(model.songs.count < 2 || model.busy)
                 Divider()
                 Button(lang.t("Intensitetskurve", "Intensity Curve")) { IntensityWindowController.shared.open(model: model) }
                     .keyboardShortcut("i")
+            }
+            CommandGroup(replacing: .saveItem) {
+                Button(lang.t("Lagre sett…", "Save Set…")) { model.saveSetFromPanel() }
+                    .keyboardShortcut("s", modifiers: .command)
+                Button(lang.t("Åpne sett…", "Load Set…")) { model.loadSetFromPanel() }
+                    .keyboardShortcut("o", modifiers: .command)
             }
             CommandGroup(replacing: .undoRedo) {
                 Button(lang.t("Angre overgangsendring", "Undo Transition Edit")) {

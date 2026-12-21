@@ -563,6 +563,10 @@ struct TopMixerBar: View {
                         teaserPill(from: from, to: to, settings: eff.settings, plan: eff.plan)
                         lowpassPill(from: from, to: to, settings: eff.settings)
                     }
+                    VStack(alignment: .leading, spacing: 4) {
+                        reverseLoopPill(from: from, to: to, settings: eff.settings)
+                        reverseFadePill(from: from, to: to, settings: eff.settings)
+                    }
                 }
 
                 Divider().frame(height: 46)
@@ -655,6 +659,52 @@ struct TopMixerBar: View {
         }
         .buttonStyle(.plain)
         .help(lang.t("Lavpass på A-loopen (~300 Hz) for å fjerne melodi og beholde bare rytme/bass", "Lowpass on A-loop (~300 Hz) to remove melody and keep rhythm/bass only"))
+    }
+
+    private func reverseLoopPill(from: SongItem, to: SongItem, settings: TransitionParameters) -> some View {
+        let on = settings.reverseLoop
+        return Button(action: {
+            model.recordUndo(from: from, to: to)
+            model.binding(from: from, to: to).wrappedValue.reverseLoop = !on
+            clearMeasurementsOnEnd(from: from, to: to)(false)
+        }) {
+            Text(on ? lang.t("Reverser sløyfe: På •", "Reverse loop: On •") : lang.t("Reverser sløyfe", "Reverse loop"))
+                .font(.system(size: 10, weight: .semibold))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.purple.opacity(on ? 0.35 : 0.06)))
+                .foregroundColor(on ? .primary : .secondary)
+        }
+        .buttonStyle(.plain)
+        .help(lang.t(
+            "Spiller A sin sløyfe baklengs låst til slagrutenettet (bit-eksakt før Rampe).",
+            "Plays Track A's loop backwards locked to the beat grid (bit-exact before Ramp)."
+        ))
+    }
+
+    private func reverseFadePill(from: SongItem, to: SongItem, settings: TransitionParameters) -> some View {
+        let enabled = settings.reverseLoop
+        let on = enabled && settings.reverseLoopFadeToCut
+        return Button(action: {
+            guard enabled else { return }
+            model.recordUndo(from: from, to: to)
+            model.binding(from: from, to: to).wrappedValue.reverseLoopFadeToCut = !settings.reverseLoopFadeToCut
+            clearMeasurementsOnEnd(from: from, to: to)(false)
+        }) {
+            Text(on ? lang.t("Fade til kutt: På •", "Fade to cut: On •") : lang.t("Fade til kutt", "Fade to cut"))
+                .font(.system(size: 10, weight: .semibold))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.purple.opacity(on ? 0.35 : 0.06)))
+                .foregroundColor(on ? .primary : .secondary)
+                .opacity(enabled ? 1.0 : 0.45)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(lang.t(
+            "Fader den reverserte sløyfen jevnt ned til stillhet frem mot Kutt (tCut).",
+            "Fades the reversed loop smoothly to silence ending at Cut (tCut)."
+        ))
     }
 
     private func eqPopoverButton(from: SongItem, to: SongItem, eff: EffectiveTransitionKnobs, defaults: TransitionParameters) -> some View {

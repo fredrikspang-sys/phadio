@@ -95,6 +95,10 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
     public var aTransitionStems: StemMask?
     /// Optional 4-stem mute mask applied to incoming song B during the transition zone (nil = all stems on).
     public var bTransitionStems: StemMask?
+    /// When true, Track A's loop cycles play backwards on the beat grid.
+    public var reverseLoop: Bool
+    /// When true (with reverseLoop), fades Track A's loop smoothly to silence ending at Cut (tCut1).
+    public var reverseLoopFadeToCut: Bool
 
     public init(
         loopBars: Int? = nil,
@@ -115,7 +119,9 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         teaserDisabled: Bool? = nil,
         aLoopLowpass: Bool? = nil,
         aTransitionStems: StemMask? = nil,
-        bTransitionStems: StemMask? = nil
+        bTransitionStems: StemMask? = nil,
+        reverseLoop: Bool = false,
+        reverseLoopFadeToCut: Bool = false
     ) {
         self.loopBars = loopBars
         self.loopStartBeat = loopStartBeat
@@ -136,6 +142,8 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         self.aLoopLowpass = aLoopLowpass
         self.aTransitionStems = aTransitionStems
         self.bTransitionStems = bTransitionStems
+        self.reverseLoop = reverseLoop
+        self.reverseLoopFadeToCut = reverseLoopFadeToCut
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -143,6 +151,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         case rampBars, bEntryBeat, aCutFinishBeat, bassSwapBeat
         case lowHz, highHz, aFaderDB, bGainDB, ceilingDBTP, echoCutOffsetBeats, teaserDisabled, aLoopLowpass
         case aTransitionStems, bTransitionStems
+        case reverseLoop, reverseLoopFadeToCut
     }
 
     public init(from decoder: Decoder) throws {
@@ -166,6 +175,8 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         self.aLoopLowpass = try c.decodeIfPresent(Bool.self, forKey: .aLoopLowpass)
         self.aTransitionStems = try c.decodeIfPresent(StemMask.self, forKey: .aTransitionStems)
         self.bTransitionStems = try c.decodeIfPresent(StemMask.self, forKey: .bTransitionStems)
+        self.reverseLoop = try c.decodeIfPresent(Bool.self, forKey: .reverseLoop) ?? false
+        self.reverseLoopFadeToCut = try c.decodeIfPresent(Bool.self, forKey: .reverseLoopFadeToCut) ?? false
     }
 
     public static let v7 = TransitionParameters()

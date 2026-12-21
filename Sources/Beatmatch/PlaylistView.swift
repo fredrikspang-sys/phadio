@@ -37,6 +37,24 @@ struct PlaylistView: View {
                 Spacer(minLength: 8)
 
                 Button {
+                    model.saveSetFromPanel()
+                } label: {
+                    Label(lang.t("Lagre", "Save"), systemImage: "square.and.arrow.down")
+                }
+                .controlSize(.regular)
+                .fixedSize()
+                .help(lang.t("Lagre sett som .phadio-fil (⌘S)", "Save set as .phadio file (⌘S)"))
+
+                Button {
+                    model.loadSetFromPanel()
+                } label: {
+                    Label(lang.t("Åpne", "Load"), systemImage: "folder")
+                }
+                .controlSize(.regular)
+                .fixedSize()
+                .help(lang.t("Åpne et lagret .phadio-sett (⌘O)", "Load a saved .phadio set (⌘O)"))
+
+                Button {
                     IntensityWindowController.shared.open(model: model)
                 } label: {
                     Label(lang.t("Intensitetskurve", "Intensity Curve"), systemImage: "chart.xyaxis.line")
@@ -132,6 +150,24 @@ struct PlaylistView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
+            Divider()
+            HStack(spacing: 6) {
+                Text(lang.t("Låter", "Tracks"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Text(lang.t("Intensitet: 1 Rolig – 4 Intens", "Intensity: 1 Calm – 4 Intense"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .help(lang.t(
+                "Intensitetsnivå per låt: 1 = Rolig, 2 = Moderat, 3 = Drivende, 4 = Intens",
+                "Intensity rating per track: 1 = Calm, 2 = Moderate, 3 = Driving, 4 = Intense"
+            ))
             Divider()
             List(selection: $model.selection) {
                 ForEach(model.songs.filter { model.matchesSidebarFilter($0) }) { song in
@@ -265,6 +301,13 @@ struct PlaylistView: View {
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Color.blue.opacity(0.22)))
+                }
+                if s.reverseLoop {
+                    Text(s.reverseLoopFadeToCut ? "REV↘" : "REV")
+                        .font(.system(size: 9, weight: .semibold))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.purple.opacity(0.22)))
                 }
             }
             .lineLimit(1)
@@ -778,6 +821,21 @@ private struct TransitionPane: View {
             }
             .pickerStyle(.segmented)
             .frame(maxWidth: 440)
+            HStack(spacing: 16) {
+                Toggle(lang.t("Reverser sløyfe", "Reverse loop"), isOn: settings.reverseLoop)
+                    .toggleStyle(.checkbox)
+                    .help(lang.t(
+                        "Spiller A sin sløyfe baklengs låst til slagrutenettet.",
+                        "Plays Track A's loop backwards locked to the beat grid."
+                    ))
+                Toggle(lang.t("Fade til kutt", "Fade to cut"), isOn: settings.reverseLoopFadeToCut)
+                    .toggleStyle(.checkbox)
+                    .disabled(!settings.wrappedValue.reverseLoop)
+                    .help(lang.t(
+                        "Fader den reverserte sløyfen jevnt ned til stillhet frem mot Kutt.",
+                        "Fades the reversed loop smoothly to silence ending at Cut."
+                    ))
+            }
             HStack(alignment: .bottom, spacing: 16) {
                 numberField(lang.t("Sløyfestart, slag", "Loop start, beat"), placeholder: autoLoopStartLabel, value: settings.loopStartBeat)
                 Button(lang.t("Bruk markøren som sløyfestart", "Use Playhead as Loop Start")) {

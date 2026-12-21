@@ -97,7 +97,8 @@ struct SavedAIIntensity: Codable, Sendable, Equatable {
     }
 }
 
-private struct SavedSession: Codable, Sendable {
+struct SavedSession: Codable, Sendable {
+    var schemaVersion: Int?
     var paths: [String]
     var parameters: [String: TransitionParameters]
     var intensity: [Double]
@@ -109,6 +110,7 @@ private struct SavedSession: Codable, Sendable {
     var hotCues: [String: [Int: Int]]?
 
     init(
+        schemaVersion: Int? = 1,
         paths: [String],
         parameters: [String: TransitionParameters],
         intensity: [Double],
@@ -119,6 +121,7 @@ private struct SavedSession: Codable, Sendable {
         approved: [String: Bool]? = nil,
         hotCues: [String: [Int: Int]]? = nil
     ) {
+        self.schemaVersion = schemaVersion
         self.paths = paths
         self.parameters = parameters
         self.intensity = intensity
@@ -132,6 +135,7 @@ private struct SavedSession: Codable, Sendable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion)
         paths = try container.decode([String].self, forKey: .paths)
         parameters = try container.decode([String: TransitionParameters].self, forKey: .parameters)
         intensity = try container.decodeIfPresent([Double].self, forKey: .intensity) ?? IntensityCurve.calmPeakCalm.values
@@ -149,6 +153,9 @@ private struct SavedSession: Codable, Sendable {
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        if let schemaVersion {
+            try container.encode(schemaVersion, forKey: .schemaVersion)
+        }
         try container.encode(paths, forKey: .paths)
         try container.encode(parameters, forKey: .parameters)
         try container.encode(intensity, forKey: .intensity)
@@ -165,7 +172,7 @@ private struct SavedSession: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case paths, parameters, intensity, lockEnds, aiIntensity, useAIIntensity, intensitySource, approved, hotCues
+        case schemaVersion, paths, parameters, intensity, lockEnds, aiIntensity, useAIIntensity, intensitySource, approved, hotCues
     }
 }
 
@@ -656,11 +663,17 @@ final class PlaylistModel: ObservableObject {
         }
     }
 
+    private var saveAfterRestore = false
+
     private func finishRestoringOne() {
         guard restoringCount > 0 else { return }
         restoringCount -= 1
         if restoringCount == 0 {
             restoringOrder.removeAll()
+            if saveAfterRestore {
+                saveAfterRestore = false
+                saveSession()
+            }
         }
     }
 
@@ -1042,9 +1055,9 @@ final class PlaylistModel: ObservableObject {
         saveSession()
     }
 
-    func saveSession() {
-        guard restoringCount == 0 else { return }
-        let saved = SavedSession(
+    private func makeSavedSession() -> SavedSession {
+        SavedSession(
+            schemaVersion: 1,
             paths: songs.map(\.url.path),
             parameters: parameters,
             intensity: intensityCurve.values,
@@ -1055,10 +1068,142 @@ final class PlaylistModel: ObservableObject {
             approved: approvedTransitions.isEmpty ? nil : approvedTransitions,
             hotCues: hotCues.isEmpty ? nil : hotCues
         )
+    }
+
+    func saveSession() {
+        guard restoringCount == 0 else { return }
+        let saved = makeSavedSession()
         guard let data = try? JSONEncoder().encode(saved) else { return }
         let url = sessionURL()
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url)
+    }
+
+    func saveSet(to url: URL) throws {
+        let saved = makeSavedSession()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(saved)
+        try data.write(to: url, options: .atomic)
+    }
+
+    @discardableResult
+    func loadSet(from url: URL) throws -> [String] {
+        let data = try Data(contentsOf: url)
+        let saved = try JSONDecoder().decode(SavedSession.self, from: data)
+        var seen = Set<String>()
+        var existingPaths: [String] = []
+        var missingPaths: [String] = []
+        for path in saved.paths where seen.insert(path).inserted {
+            if FileManager.default.fileExists(atPath: path) {
+                existingPaths.append(path)
+            } else {
+                missingPaths.append(path)
+            }
+        }
+        haltPlayback()
+        AnalysisScheduler.shared.cancelAllExcept([])
+        songs.removeAll()
+        selection = nil
+        hoveredSongID = nil
+        waveformBusy.removeAll()
+        measurements.removeAll()
+        renderWarnings.removeAll()
+        suggestions.removeAll()
+        intensityDraft = nil
+
+        parameters = saved.parameters
+        approvedTransitions = saved.approved ?? [:]
+        hotCues = saved.hotCues ?? [:]
+        intensityCurve = IntensityCurve(values: saved.intensity)
+        lockSongEnds = saved.lockEnds
+        aiIntensity = saved.aiIntensity
+        if let source = IntensitySource(rawValue: saved.intensitySource) {
+            intensitySource = source
+        } else {
+            intensitySource = saved.useAIIntensity ? .ai : .acoustic
+        }
+        if intensitySource == .personal && intensityModel == nil { intensitySource = .acoustic }
+        if intensitySource == .ai && aiIntensity.isEmpty { intensitySource = .acoustic }
+
+        var order: [String: Int] = [:]
+        for (idx, path) in existingPaths.enumerated() {
+            order[path] = idx
+        }
+        restoringOrder = order
+        restoringCount = existingPaths.count
+        saveAfterRestore = !existingPaths.isEmpty
+        if existingPaths.isEmpty {
+            saveSession()
+        } else {
+            for path in existingPaths {
+                add(URL(fileURLWithPath: path), restoringSession: true)
+            }
+        }
+        return missingPaths
+    }
+
+    func saveSetFromPanel() {
+        let panel = NSSavePanel()
+        let phadioType = UTType(filenameExtension: "phadio") ?? .json
+        panel.allowedContentTypes = [phadioType]
+        panel.allowsOtherFileTypes = false
+        panel.nameFieldStringValue = "Set.phadio"
+        panel.title = L("Lagre sett", "Save Set")
+        panel.prompt = L("Lagre", "Save")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try saveSet(to: url)
+            status = L("Lagret sett: \(url.lastPathComponent)", "Saved set: \(url.lastPathComponent)")
+        } catch {
+            status = L("Kunne ikke lagre sett: \(error.localizedDescription)", "Could not save set: \(error.localizedDescription)")
+        }
+    }
+
+    func loadSetFromPanel() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        var types: [UTType] = []
+        if let phadioType = UTType(filenameExtension: "phadio") {
+            types.append(phadioType)
+        }
+        types.append(.json)
+        panel.allowedContentTypes = types
+        panel.title = L("Åpne sett", "Load Set")
+        panel.prompt = L("Åpne", "Load")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let missing = try loadSet(from: url)
+            if missing.isEmpty {
+                status = L("Lastet sett: \(url.lastPathComponent)", "Loaded set: \(url.lastPathComponent)")
+            } else {
+                let count = missing.count
+                status = L(
+                    "Lastet \(url.lastPathComponent) — \(count) manglende lydfil(er) hoppet over.",
+                    "Loaded \(url.lastPathComponent) — skipped \(count) missing audio file(s)."
+                )
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = L(
+                    "\(count) låt(er) ble ikke funnet på disk",
+                    "\(count) track(s) could not be found on disk"
+                )
+                let listed = missing.prefix(8).joined(separator: "\n")
+                let suffix = missing.count > 8
+                    ? L("\n… og \(missing.count - 8) til.", "\n… and \(missing.count - 8) more.")
+                    : ""
+                alert.informativeText = L(
+                    "Resten av settet er lastet inn. Manglende filer:\n\(listed)\(suffix)",
+                    "The rest of the set was loaded. Missing files:\n\(listed)\(suffix)"
+                )
+                alert.addButton(withTitle: L("OK", "OK"))
+                alert.runModal()
+            }
+        } catch {
+            status = L("Kunne ikke åpne sett: \(error.localizedDescription)", "Could not load set: \(error.localizedDescription)")
+        }
     }
 
     private func saveExcerpt(_ left: [Int16], _ right: [Int16], _ span: RenderedSpan, from: SongItem, to: SongItem, rate: Double) {
