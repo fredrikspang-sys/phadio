@@ -312,11 +312,94 @@ public final class StemSeparator: @unchecked Sendable {
         AnalysisCache.directory(for: sourceURL)
     }
 
+    private struct MemoryCacheKey: Hashable, Sendable {
+        let cachePath: String
+        let sourceSize: UInt64
+        let sourceMtimeMs: Int64
+    }
+
+    private struct MemoryCacheEntry {
+        let key: MemoryCacheKey
+        let result: StemSeparationResult
+    }
+
+    private struct ExistenceCacheEntry {
+        let sourceSize: UInt64
+        let sourceMtimeMs: Int64
+        let valid: Bool
+    }
+
+    private static let memoryCacheLock = NSLock()
+    private static var memoryCache: [MemoryCacheEntry] = [] // MRU at end, LRU at index 0
+    private static var existenceCache: [String: ExistenceCacheEntry] = [:]
+    public static let maxMemoryCacheEntries = 6
+
+    public static var memoryCacheCount: Int {
+        memoryCacheLock.lock()
+        defer { memoryCacheLock.unlock() }
+        return memoryCache.count
+    }
+
+    /// Clear in-memory cached stem buffers and existence checks (does not touch files on disk).
+    public static func clearMemoryCache() {
+        memoryCacheLock.lock()
+        memoryCache.removeAll()
+        existenceCache.removeAll()
+        memoryCacheLock.unlock()
+    }
+
+    private static func makeMemoryCacheKey(cacheURL: URL, sourceFingerprint fp: (size: UInt64, mtime: Double)) -> MemoryCacheKey {
+        let mtimeMs = Int64((fp.mtime * 1000.0).rounded())
+        return MemoryCacheKey(cachePath: cacheURL.path, sourceSize: fp.size, sourceMtimeMs: mtimeMs)
+    }
+
+    private static func storeInMemoryCache(key: MemoryCacheKey, result: StemSeparationResult) {
+        memoryCacheLock.lock()
+        defer { memoryCacheLock.unlock() }
+        if let idx = memoryCache.firstIndex(where: { $0.key.cachePath == key.cachePath }) {
+            memoryCache.remove(at: idx)
+        }
+        memoryCache.append(MemoryCacheEntry(key: key, result: result))
+        while memoryCache.count > maxMemoryCacheEntries {
+            memoryCache.removeFirst()
+        }
+        existenceCache[key.cachePath] = ExistenceCacheEntry(
+            sourceSize: key.sourceSize,
+            sourceMtimeMs: key.sourceMtimeMs,
+            valid: true
+        )
+    }
+
     public static func hasCachedStems(for sourceURL: URL, in directory: URL? = nil) -> Bool {
         let dir = directory ?? defaultCacheDirectory(for: sourceURL)
         let url = cacheFileURL(for: sourceURL, in: dir)
-        guard FileManager.default.fileExists(atPath: url.path) else { return false }
-        return validateCacheHeader(at: url, expectedSource: sourceURL)
+        let fp = sourceFingerprint(sourceURL)
+        let key = makeMemoryCacheKey(cacheURL: url, sourceFingerprint: fp)
+
+        memoryCacheLock.lock()
+        if memoryCache.contains(where: { $0.key == key }) {
+            memoryCacheLock.unlock()
+            return true
+        }
+        if let cached = existenceCache[key.cachePath],
+           cached.sourceSize == key.sourceSize,
+           cached.sourceMtimeMs == key.sourceMtimeMs {
+            memoryCacheLock.unlock()
+            return cached.valid
+        }
+        memoryCacheLock.unlock()
+
+        let valid = FileManager.default.fileExists(atPath: url.path)
+            && validateCacheHeader(at: url, expectedSource: sourceURL)
+
+        memoryCacheLock.lock()
+        existenceCache[key.cachePath] = ExistenceCacheEntry(
+            sourceSize: key.sourceSize,
+            sourceMtimeMs: key.sourceMtimeMs,
+            valid: valid
+        )
+        memoryCacheLock.unlock()
+        return valid
     }
 
     public static func loadCached(for sourceURL: URL, in directory: URL? = nil) -> StemSeparationResult? {
@@ -800,9 +883,23 @@ public final class StemSeparator: @unchecked Sendable {
         }
 
         try data.write(to: cacheURL, options: .atomic)
+        let memKey = makeMemoryCacheKey(cacheURL: cacheURL, sourceFingerprint: fp)
+        storeInMemoryCache(key: memKey, result: result)
     }
 
     public static func loadCache(from cacheURL: URL, expectedSource: URL) throws -> StemSeparationResult {
+        let fp = sourceFingerprint(expectedSource)
+        let memKey = makeMemoryCacheKey(cacheURL: cacheURL, sourceFingerprint: fp)
+
+        memoryCacheLock.lock()
+        if let idx = memoryCache.firstIndex(where: { $0.key == memKey }) {
+            let hit = memoryCache.remove(at: idx)
+            memoryCache.append(hit)
+            memoryCacheLock.unlock()
+            return hit.result
+        }
+        memoryCacheLock.unlock()
+
         let data = try Data(contentsOf: cacheURL, options: .mappedIfSafe)
         guard data.count >= headerBytes else {
             throw StemSeparatorError.cacheCorrupt("Fil mindre enn header")
@@ -830,7 +927,6 @@ public final class StemSeparator: @unchecked Sendable {
             throw StemSeparatorError.cacheCorrupt("Ugyldig header i stem-cache")
         }
 
-        let fp = sourceFingerprint(expectedSource)
         guard cachedSize == fp.size, abs(cachedMtime - fp.mtime) < 1e-3 else {
             throw StemSeparatorError.cacheCorrupt("Kildefilen er endret")
         }
@@ -856,7 +952,9 @@ public final class StemSeparator: @unchecked Sendable {
                 stems[kind] = StereoAudioBuffer(sampleRate: sr, left: l, right: r)
             }
         }
-        return StemSeparationResult(sampleRate: sr, frameCount: frameCount, stems: stems)
+        let result = StemSeparationResult(sampleRate: sr, frameCount: frameCount, stems: stems)
+        storeInMemoryCache(key: memKey, result: result)
+        return result
     }
 }
 #endif

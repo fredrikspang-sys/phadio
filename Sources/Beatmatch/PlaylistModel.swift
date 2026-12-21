@@ -198,6 +198,11 @@ final class PlaylistModel: ObservableObject {
     private var stemCacheStatusMemo: [String: Bool] = [:]
     private var stemCacheMemoVersion: Int = -1
     private var loopEarCheckWorkItem: DispatchWorkItem?
+    private var sessionSaveWorkItem: DispatchWorkItem?
+    private var pendingSessionSave = false
+    private var lastWrittenSessionData: Data?
+    private var terminateObserver: NSObjectProtocol?
+    private static let sessionIOQueue = DispatchQueue(label: "phadio.session.io", qos: .utility)
     @Published var busyKind = ""
     var busy: Bool { busyCount > 0 }
     enum InspectorTab: String, CaseIterable, Identifiable {
@@ -1121,6 +1126,17 @@ final class PlaylistModel: ObservableObject {
     func loadSessionIfNeeded() {
         guard !loadedSession else { return }
         loadedSession = true
+        if terminateObserver == nil {
+            terminateObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.flushSessionSave()
+                }
+            }
+        }
         reloadTraining()
         reloadIntensityTraining()
         let readURL = FileManager.default.fileExists(atPath: sessionURL().path) ? sessionURL() : legacySessionURL()
@@ -1190,11 +1206,51 @@ final class PlaylistModel: ObservableObject {
 
     func saveSession() {
         guard restoringCount == 0 else { return }
+        pendingSessionSave = true
+        sessionSaveWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.performDebouncedSessionWrite()
+            }
+        }
+        sessionSaveWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
+    }
+
+    private func encodeSessionData() -> Data? {
         let saved = makeSavedSession()
-        guard let data = try? JSONEncoder().encode(saved) else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try? encoder.encode(saved)
+    }
+
+    private func performDebouncedSessionWrite() {
+        sessionSaveWorkItem = nil
+        guard pendingSessionSave, restoringCount == 0 else { return }
+        pendingSessionSave = false
+        guard let data = encodeSessionData() else { return }
+        if data == lastWrittenSessionData { return }
+        lastWrittenSessionData = data
         let url = sessionURL()
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url)
+        Self.sessionIOQueue.async {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    func flushSessionSave() {
+        sessionSaveWorkItem?.cancel()
+        sessionSaveWorkItem = nil
+        guard pendingSessionSave, restoringCount == 0 else { return }
+        pendingSessionSave = false
+        guard let data = encodeSessionData() else { return }
+        if data == lastWrittenSessionData { return }
+        lastWrittenSessionData = data
+        let url = sessionURL()
+        Self.sessionIOQueue.sync {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     func saveSet(to url: URL) throws {
