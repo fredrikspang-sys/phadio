@@ -32,11 +32,31 @@ Phadio runs **100% locally on your Mac** with zero cloud subscriptions, zero ext
 
 ## Screenshots
 
-### Prepare Mode — Automated Transitions, Intensity Curve & Stem-Assisted Blends
+### Prepare Mode — Automated Transitions, Loop Fine-Tune, Per-Stem Fades & Rematch
 ![Phadio Prepare Mode](docs/screenshots/prepare.png)
 
-### Live DJ Mode — Dual Decks, CoreML Stems, EQ Kill, Hot Cues & CoreMIDI
+### Intensity Curve — Set Energy Arc & Personal CreateML Trainer
+![Phadio Intensity Curve](docs/screenshots/intensity.png)
+
+### Live DJ Mode — Symmetrical Dual Decks, CoreML Stems, EQ Kill, Hot Cues & CoreMIDI
 ![Phadio Live DJ Mode](docs/screenshots/live.png)
+
+### Set Player — Low-CPU Full Rack with VU, Oscilloscope, Spectrum & Phase Meters
+![Phadio Set Player](docs/screenshots/setplayer.png)
+
+---
+
+## What's New in v0.1.0-beta.2
+
+- **Loop Off (straight blend)** and **reverse loop / Forward→Reverse** transition modes, with fade-to-cut.
+- **Loop Fine-Tune**: Start/End handles, millisecond micro-trim, per-transition *Earliest loop position* knob and Reset Loop.
+- **Per-stem Fade Out/In** (64-bit raised-cosine masking) and a staggered **3-band Track A exit** (Bass → Highs → Mids).
+- **Rematch within intensity** and **Re-Auto Mix whole queue**.
+- **On-device AI transition memory** (persisted, up to 10,000 examples) feeding the Apple Intelligence mix assistant.
+- **Set Player** window: low-CPU, display-synced VU, oscilloscope, spectrum and phase meters.
+- **Live waveforms**: CoreAudio timestamp-locked playhead, sub-pixel bars and cached Retina tiles; jog platters mirrored toward the center mixer.
+- **Localhost-only, token-authenticated HTTP/JSON control API**.
+- **.phadio session Save/Load**, stem LRU cache, debounced session writes and many click/crackle fixes.
 
 ---
 
