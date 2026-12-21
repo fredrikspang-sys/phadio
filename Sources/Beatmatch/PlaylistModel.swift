@@ -642,7 +642,7 @@ final class PlaylistModel: ObservableObject {
         measurements[key] = nil
         renderWarnings[key] = nil
         saveSession()
-        refreshBriefs()
+        refreshBrief(from: from, to: to)
         scheduleLoopEarCheck(from: from, to: to)
     }
 
@@ -677,7 +677,7 @@ final class PlaylistModel: ObservableObject {
         measurements[key] = nil
         renderWarnings[key] = nil
         saveSession()
-        refreshBriefs()
+        refreshBrief(from: from, to: to)
         scheduleLoopEarCheck(from: from, to: to)
     }
 
@@ -693,7 +693,7 @@ final class PlaylistModel: ObservableObject {
         measurements[key] = nil
         renderWarnings[key] = nil
         saveSession()
-        refreshBriefs()
+        refreshBrief(from: from, to: to)
         scheduleLoopEarCheck(from: from, to: to)
     }
 
@@ -709,7 +709,7 @@ final class PlaylistModel: ObservableObject {
         measurements[key] = nil
         renderWarnings[key] = nil
         saveSession()
-        refreshBriefs()
+        refreshBrief(from: from, to: to)
         scheduleLoopEarCheck(from: from, to: to)
     }
 
@@ -724,7 +724,7 @@ final class PlaylistModel: ObservableObject {
         measurements[key] = nil
         renderWarnings[key] = nil
         saveSession()
-        refreshBriefs()
+        refreshBrief(from: from, to: to)
         status = L("Sløyfe nullstilt til Auto.", "Loop reset to Auto.")
         scheduleLoopEarCheck(from: from, to: to)
     }
@@ -750,7 +750,7 @@ final class PlaylistModel: ObservableObject {
             }
         }
         loopEarCheckWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.40, execute: work)
     }
 
     func stepBEntry(from: SongItem, to: SongItem, byBeats delta: Int) {

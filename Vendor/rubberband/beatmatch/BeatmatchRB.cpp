@@ -61,6 +61,30 @@ int bm_rubberband_stretch(
     size_t *out_frames,
     char *error,
     size_t error_cap) {
+    return bm_rubberband_stretch_cancellable(left, right, frames, sample_rate, map_in, map_out,
+                                             map_count, overall_ratio, out_left, out_right,
+                                             out_frames, error, error_cap, nullptr, nullptr);
+}
+
+int bm_rubberband_stretch_cancellable(
+    const float *left,
+    const float *right,
+    size_t frames,
+    double sample_rate,
+    const int64_t *map_in,
+    const int64_t *map_out,
+    size_t map_count,
+    double overall_ratio,
+    float **out_left,
+    float **out_right,
+    size_t *out_frames,
+    char *error,
+    size_t error_cap,
+    int (*should_cancel)(void *cancel_ctx),
+    void *cancel_ctx) {
+    auto cancelled = [&]() -> bool {
+        return should_cancel != nullptr && should_cancel(cancel_ctx) != 0;
+    };
     if (out_left) *out_left = nullptr;
     if (out_right) *out_right = nullptr;
     if (out_frames) *out_frames = 0;
@@ -86,6 +110,7 @@ int bm_rubberband_stretch(
 
         size_t studied = 0;
         while (studied < frames) {
+            if (cancelled()) { set_error(error, error_cap, "Cancelled."); return BM_RUBBERBAND_CANCELLED; }
             size_t count = std::min(block, frames - studied);
             bool final = studied + count == frames;
             const float *channels[2] = {left + studied, right + studied};
@@ -136,6 +161,7 @@ int bm_rubberband_stretch(
 
         size_t processed = 0;
         while (processed < frames) {
+            if (cancelled()) { set_error(error, error_cap, "Cancelled."); return BM_RUBBERBAND_CANCELLED; }
             size_t count = std::min(block, frames - processed);
             bool final = processed + count == frames;
             const float *channels[2] = {left + processed, right + processed};
@@ -145,6 +171,7 @@ int bm_rubberband_stretch(
             if (available > 0) pull(available);
         }
         for (int spins = 0; spins < 10000; ++spins) {
+            if (cancelled()) { set_error(error, error_cap, "Cancelled."); return BM_RUBBERBAND_CANCELLED; }
             int available = stretcher.available();
             if (available < 0) break;
             if (available == 0) break;

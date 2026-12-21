@@ -9,7 +9,18 @@ import BeatmatchRB
 /// macOS uses the vDSP FFT. Other platforms use Rubber Band's built-in FFT.
 /// The resampler is the built-in one. No Homebrew library is linked.
 public struct RubberBandTimeStretcher: TimeStretcher {
-    public init() {}
+    /// Polled between 1024-frame blocks inside Rubber Band; true aborts the
+    /// stretch within milliseconds and throws CancellationError.
+    public let isCancelled: @Sendable () -> Bool
+
+    public init(isCancelled: @escaping @Sendable () -> Bool = { false }) {
+        self.isCancelled = isCancelled
+    }
+
+    private final class CancelBox {
+        let check: @Sendable () -> Bool
+        init(_ check: @escaping @Sendable () -> Bool) { self.check = check }
+    }
 
     public var isAvailable: Bool { bm_rubberband_available() != 0 }
 
@@ -20,6 +31,7 @@ public struct RubberBandTimeStretcher: TimeStretcher {
         map: [TimeMapPoint],
         overallRatio: Double
     ) throws -> StretchedBuffer {
+        if isCancelled() { throw CancellationError() }
         if bm_rubberband_available() == 0 {
             throw PlanError("The vendored Rubber Band library did not start the R3 engine.")
         }
@@ -43,11 +55,13 @@ public struct RubberBandTimeStretcher: TimeStretcher {
         var outR: UnsafeMutablePointer<Float>?
         var outFrames: Int = 0
         var error = [CChar](repeating: 0, count: 512)
+        let cancelBox = CancelBox(isCancelled)
+        let cancelCtx = Unmanaged.passUnretained(cancelBox).toOpaque()
         let status = inputL.withUnsafeBufferPointer { leftBuf in
             inputR.withUnsafeBufferPointer { rightBuf in
                 mapIn.withUnsafeBufferPointer { inBuf in
                     mapOut.withUnsafeBufferPointer { outBuf in
-                        bm_rubberband_stretch(
+                        bm_rubberband_stretch_cancellable(
                             leftBuf.baseAddress,
                             rightBuf.baseAddress,
                             frames,
@@ -60,7 +74,12 @@ public struct RubberBandTimeStretcher: TimeStretcher {
                             &outR,
                             &outFrames,
                             &error,
-                            error.count
+                            error.count,
+                            { ctx in
+                                guard let ctx else { return 0 }
+                                return Unmanaged<CancelBox>.fromOpaque(ctx).takeUnretainedValue().check() ? 1 : 0
+                            },
+                            cancelCtx
                         )
                     }
                 }
@@ -69,6 +88,10 @@ public struct RubberBandTimeStretcher: TimeStretcher {
         defer {
             bm_rubberband_free(outL)
             bm_rubberband_free(outR)
+        }
+        withExtendedLifetime(cancelBox) {}
+        if status == BM_RUBBERBAND_CANCELLED || isCancelled() {
+            throw CancellationError()
         }
         if status != 0 {
             let message = String(cString: error)

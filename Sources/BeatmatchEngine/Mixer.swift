@@ -20,8 +20,10 @@ public enum MixRenderer {
         aAnalysis: SongAnalysis? = nil,
         bAnalysis: SongAnalysis? = nil,
         aStems: StemSeparationResult? = nil,
-        bStems: StemSeparationResult? = nil
+        bStems: StemSeparationResult? = nil,
+        isCancelled: @Sendable () -> Bool = { false }
     ) throws -> RenderedSpan {
+        if isCancelled() { throw CancellationError() }
         if plan.refused {
             throw PlanError(plan.refusal ?? "This transition was refused.")
         }
@@ -100,6 +102,7 @@ public enum MixRenderer {
         } else {
             effectiveB = b
         }
+        if isCancelled() { throw CancellationError() }
         var assembled = LoopAssembler.assemble(
             aLeft: a.left,
             aRight: a.right,
@@ -119,6 +122,7 @@ public enum MixRenderer {
                 defaultFadeFrames: stemFade
             )
         }
+        if isCancelled() { throw CancellationError() }
         let stretched = try stretcher.stretch(
             left: assembled.left,
             right: assembled.right,
@@ -126,6 +130,7 @@ public enum MixRenderer {
             map: geometry.map,
             overallRatio: geometry.overallRatio
         )
+        if isCancelled() { throw CancellationError() }
         let lag = stretchLag(reference: assembled.left, candidate: stretched.left, geometry: geometry)
         let rendered = try mix(
             a: a,
@@ -223,7 +228,8 @@ public enum MixRenderer {
         aAnalysis: SongAnalysis? = nil,
         bAnalysis: SongAnalysis? = nil,
         aStems: StemSeparationResult? = nil,
-        bStems: StemSeparationResult? = nil
+        bStems: StemSeparationResult? = nil,
+        isCancelled: @Sendable () -> Bool = { false }
     ) throws -> (left: [Int16], right: [Int16], span: RenderedSpan) {
         guard let loop = plan.loop else {
             throw PlanError(plan.refusal ?? "This transition has no loop.")
@@ -244,8 +250,10 @@ public enum MixRenderer {
             aAnalysis: aAnalysis,
             bAnalysis: bAnalysis,
             aStems: aStems,
-            bStems: bStems
+            bStems: bStems,
+            isCancelled: isCancelled
         )
+        if isCancelled() { throw CancellationError() }
         var left: [Int16] = []
         var right: [Int16] = []
         if span.aSourceStart > aStart {

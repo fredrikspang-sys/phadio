@@ -133,6 +133,13 @@ extension PlaylistModel {
         return L("Tekstbeskrivelsen er ikke klar ennå. Vent til taktportrettet er ferdig.", "Text description is not ready yet. Wait for the bar portrait to finish.")
     }
 
+    /// Rebuilds only the brief for one edited pair (a pair's brief depends only on its two songs).
+    func refreshBrief(from: SongItem, to: SongItem) {
+        if let text = buildBrief(from: from, to: to) {
+            briefs[pairKey(from, to)] = text
+        }
+    }
+
     func refreshBriefs() {
         guard songs.count >= 2 else { return }
         for index in 0..<(songs.count - 1) {
@@ -388,7 +395,7 @@ extension PlaylistModel {
         }
         objectWillChange.send()
         saveSession()
-        refreshBriefs()
+        refreshBrief(from: from, to: to)
         assistantNote = ""
         status = hadOverrides
             ? L("Overgangen er nullstilt til automatiske innstillinger. Sløyfe, rampe, kutt og bassbytte velges automatisk igjen.", "Transition reset to automatic settings. Loop, ramp, cut, and bass swap are chosen automatically again.")
@@ -441,7 +448,7 @@ extension PlaylistModel {
         parameters[key] = updated
         measurements[key] = nil
         saveSession()
-        refreshBriefs()
+        refreshBrief(from: from, to: to)
         let beatTime = grid.time(beat)
         let whole = max(0, Int(beatTime.rounded()))
         let clock = String(format: "%d:%02d", whole / 60, whole % 60)
@@ -655,9 +662,11 @@ extension PlaylistModel {
             let bURL = to.url
             let rate = aAudio.sampleRate
             let box = ModelBox(self)
-            PlaybackQueue.run {
+            PlaybackQueue.runLatest { isCancelled in
+                if isCancelled() { throw CancellationError() }
                 let aStems = playSettings.aTransitionStems?.anyMuted == true ? StemSeparator.loadCached(for: aURL) : nil
                 let bStems = playSettings.bTransitionStems?.anyMuted == true ? StemSeparator.loadCached(for: bURL) : nil
+                if isCancelled() { throw CancellationError() }
                 let excerpt = try MixRenderer.renderExcerpt(
                     a: aAudio,
                     b: bAudio,
@@ -667,11 +676,12 @@ extension PlaylistModel {
                     parameters: playSettings,
                     barsBefore: barsBefore,
                     barsAfter: barsAfter,
-                    stretcher: RubberBandTimeStretcher(),
+                    stretcher: RubberBandTimeStretcher(isCancelled: isCancelled),
                     aAnalysis: aAnalysis,
                     bAnalysis: bAnalysis,
                     aStems: aStems,
-                    bStems: bStems
+                    bStems: bStems,
+                    isCancelled: isCancelled
                 )
                 guard !excerpt.left.isEmpty else { throw PlanError("There is no audio to play.") }
                 let loopSample = Int((aGrid.time(loop.startBeat) * rate).rounded())
@@ -729,7 +739,8 @@ extension PlaylistModel {
         let spec = prepared.spec
         let mismatched = prepared.mismatched
         let box = ModelBox(self)
-        PlaybackQueue.run {
+        PlaybackQueue.runLatest { isCancelled in
+            if isCancelled() { throw CancellationError() }
             let buffer = AuditionBuilder.render(aLeft: aLeft, aRight: aRight, bLeft: bLeft, bRight: bRight, spec: spec)
             guard !buffer.left.isEmpty else { throw PlanError("There is no audio to play.") }
             return PreviewClip(
@@ -872,6 +883,7 @@ extension PlaylistModel {
     }
 
     func haltPlayback() {
+        PlaybackQueue.cancelLatest()
         playToken += 1
         bufferToken += 1
         preparingToken = 0

@@ -35,6 +35,29 @@ int bm_rubberband_stretch(
     char *error,
     size_t error_cap);
 
+/*
+ * Same as bm_rubberband_stretch, but polls should_cancel(cancel_ctx) between
+ * 1024-frame blocks (study, process and drain). When it returns non-zero the
+ * stretch stops and returns BM_RUBBERBAND_CANCELLED with no output.
+ */
+#define BM_RUBBERBAND_CANCELLED 8
+int bm_rubberband_stretch_cancellable(
+    const float *left,
+    const float *right,
+    size_t frames,
+    double sample_rate,
+    const int64_t *map_in,
+    const int64_t *map_out,
+    size_t map_count,
+    double overall_ratio,
+    float **out_left,
+    float **out_right,
+    size_t *out_frames,
+    char *error,
+    size_t error_cap,
+    int (*should_cancel)(void *cancel_ctx),
+    void *cancel_ctx);
+
 void bm_rubberband_free(void *pointer);
 
 /* Real-time stereo Rubber Band R3 stretcher (2 channels). */

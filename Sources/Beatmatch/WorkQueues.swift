@@ -18,6 +18,55 @@ enum PlaybackQueue {
             }
         }
     }
+
+    /// Latest-wins generation for audition renders. Each runLatest bumps it;
+    /// a queued job that is no longer current skips its work, and a running job
+    /// sees isCancelled() turn true so Rubber Band can stop mid-render.
+    private static let generationLock = NSLock()
+    nonisolated(unsafe) private static var generation: UInt64 = 0
+
+    private static func bumpGeneration() -> UInt64 {
+        generationLock.lock(); defer { generationLock.unlock() }
+        generation &+= 1
+        return generation
+    }
+
+    private static func isCurrent(_ value: UInt64) -> Bool {
+        generationLock.lock(); defer { generationLock.unlock() }
+        return generation == value
+    }
+
+    /// Cancels any queued or running runLatest job (e.g. when playback halts).
+    static func cancelLatest() {
+        _ = bumpGeneration()
+    }
+
+    /// Coalescing variant: only the newest job runs. Superseded or cancelled
+    /// jobs never call finish (the caller's token logic already ignores them),
+    /// so a CancellationError never surfaces as an error banner.
+    static func runLatest<T: Sendable>(
+        _ work: @escaping @Sendable (_ isCancelled: @escaping @Sendable () -> Bool) throws -> T,
+        finish: @escaping @Sendable (Result<T, UIError>) -> Void
+    ) {
+        let mine = bumpGeneration()
+        let isCancelled: @Sendable () -> Bool = { !isCurrent(mine) }
+        queue.async {
+            if isCancelled() { return }
+            let result: Result<T, UIError>
+            do {
+                result = .success(try work(isCancelled))
+            } catch is CancellationError {
+                return
+            } catch {
+                if isCancelled() { return }
+                result = .failure(UIError(message: Norwegian.surface(PlaylistModel.failureText(error))))
+            }
+            if isCancelled() { return }
+            DispatchQueue.main.async {
+                finish(result)
+            }
+        }
+    }
 }
 
 /// WAV reads for the sidebar. This queue is never the analysis scheduler, so a
