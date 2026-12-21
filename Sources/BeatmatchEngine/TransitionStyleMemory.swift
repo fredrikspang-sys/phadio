@@ -125,7 +125,7 @@ public struct TransitionStyleExample: Codable, Sendable, Equatable {
 /// only by an explicit flush() and only when something actually changed.
 public final class TransitionStyleMemory: @unchecked Sendable {
     public static let fileName = "ai-transition-memory.json"
-    public static let maxEntries = 200
+    public static let maxEntries = 10_000
 
     private struct FileFormat: Codable {
         var schemaVersion: Int
