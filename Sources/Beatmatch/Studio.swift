@@ -1231,7 +1231,7 @@ extension PlaylistModel {
         case "after-melody":
             return L("Kuttet ble flyttet til slag \(item.used), før B sin melodi.", "Cut moved to beat \(item.used), before B's melody.")
         case "melody-at-entry":
-            return L("Melodien er der allerede ved innslaget. Kuttet settes til slag \(item.used).", "Melody is already present at entry. Cut set to beat \(item.used).")
+            return L("B har melodi fra innslaget. Kuttet ble lagt på slag \(item.used) for en myk overlapp (1–4 takter).", "B is melodic from entry. Cut placed on beat \(item.used) for a smooth 1–4 bar overlap.")
         case "not-downbeat":
             return L("Bassbyttet ble lagt på nedslaget \(item.used).", "Bass swap placed on downbeat \(item.used).")
         case "before-cut":

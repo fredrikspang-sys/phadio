@@ -127,7 +127,8 @@ public enum SuggestionGate {
 
     /// Clamps a model suggestion onto the v7 rules. B has no stretch parameter.
     /// The ramp ends when B enters, because that is how the geometry is built.
-    /// The cut finishes before B's first melodic beat. There is one bass swap, on a downbeat after the cut.
+    /// The cut lands at least one bar after B enters and before B's first melodic beat; if B is melodic
+    /// from (or within the first bar of) its entry, the cut gives a 1-4 bar overlap. One bass swap, on a downbeat at or after the cut.
     public static func decide(
         request: MixRequest,
         current: TransitionParameters,
@@ -204,7 +205,7 @@ public enum SuggestionGate {
         let firstMelody = incomingBeats.filter { $0.index >= entry && $0.tonal }.map(\.index).min()
         let cut = clampedCut(requested: request.cutFinishBeat, entry: entry, firstMelody: firstMelody)
         if cut != request.cutFinishBeat {
-            let reason = (firstMelody ?? Int.max) <= entry + 1 ? "melody-at-entry" : "after-melody"
+            let reason = (firstMelody ?? Int.max) <= entry + 4 ? "melody-at-entry" : "after-melody"
             adjustments.append(MixAdjustment(field: "cut", requested: request.cutFinishBeat, used: cut, reason: reason))
         }
         parameters.aCutFinishBeat = cut
@@ -214,7 +215,7 @@ public enum SuggestionGate {
         let lastBeat = max(cut + 4, min(measuredLast, max(cut + 4, frameLast)))
         let swap = snappedSwap(
             requested: request.bassSwapBeat,
-            earliest: max(entry + 1, cut + 4),
+            earliest: max(entry + 4, cut),
             downbeat: incomingGrid.downbeatMod4,
             lastBeat: lastBeat
         )
@@ -267,11 +268,15 @@ public enum SuggestionGate {
     }
 
     private static func clampedCut(requested: Int, entry: Int, firstMelody: Int?) -> Int {
+        // Never force a cut shorter than one bar (4 beats) after B enters.
+        // When B is melodic at (or within the first bar of) its entry, allow a
+        // musical 1-4 bar overlap instead of a brutal 1-beat cut.
+        let minCut = max(1, entry + 4)
         if let first = firstMelody {
-            if first <= entry + 1 { return max(1, entry + 1) }
-            return min(max(entry + 1, requested), first - 1)
+            if first <= minCut { return min(max(minCut, requested), entry + 16) }
+            return min(max(minCut, requested), first - 1)
         }
-        return max(entry + 1, requested)
+        return max(minCut, requested)
     }
 
     private static func snappedSwap(requested: Int, earliest: Int, downbeat: Int, lastBeat: Int) -> Int {
