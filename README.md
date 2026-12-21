@@ -102,7 +102,7 @@ Phadio can expose a small HTTP/JSON API so external tools, scripts or AI agents 
 | POST | /v1/transition/:index/select | select transition in the UI |
 | POST | /v1/transition/:index/audition | audition the transition |
 
-**Key PATCH fields** (null resets a field to automatic): loopDisabled, loopStartBeat, loopBars (1/2/4), loopReverseMode (off / reverse / forwardThenReverse), loopStartTrimMs and loopEndTrimMs (±500 ms), bEntryBeat, rampBars (0–16), bassSwapBeat, aCutFinishBeat, staggeredEQExit, aTransitionStems / bTransitionStems ({drums, bass, vocals, other} booleans), aFaderDB and bGainDB (−24…+12 dB), plus reset (true), clear (array of field names), select and audition (booleans). Unknown fields → 400.
+**Key PATCH fields** (null resets a field to automatic): loopDisabled, loopStartBeat, loopBars (1/2/4), loopReverseMode (off / reverse / forwardThenReverse), loopStartTrimMs and loopEndTrimMs (±500 ms), bEntryBeat, rampBars (0–16), bassSwapBeat, aCutFinishBeat, staggeredEQExit, teaserDisabled (true turns off the drum teaser on B), aLoopLowpass (true low-passes the A loop), aTransitionStems / bTransitionStems ({drums, bass, vocals, other} booleans), aFaderDB and bGainDB (−24…+12 dB), plus reset (true), clear (array of field names), select and audition (booleans). Unknown fields → 400.
 
 ~~~bash
 curl -s -X PATCH http://127.0.0.1:47821/v1/transition/3 \

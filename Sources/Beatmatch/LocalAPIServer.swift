@@ -613,6 +613,16 @@ final class LocalAPIController: ObservableObject {
                 else if let b = parseBool(val) { current.staggeredEQExit = b }
                 else { return LocalAPIResponse.error(400, "'staggeredEQExit' must be boolean or null") }
 
+            case "teaserDisabled":
+                if val is NSNull { current.teaserDisabled = nil }
+                else if let b = parseBool(val) { current.teaserDisabled = b }
+                else { return LocalAPIResponse.error(400, "'teaserDisabled' must be boolean or null") }
+
+            case "aLoopLowpass":
+                if val is NSNull { current.aLoopLowpass = nil }
+                else if let b = parseBool(val) { current.aLoopLowpass = b }
+                else { return LocalAPIResponse.error(400, "'aLoopLowpass' must be boolean or null") }
+
             case "aTransitionStems":
                 if val is NSNull { current.aTransitionStems = nil }
                 else if let mask = parseStemMask(val, existing: current.aTransitionStems) {
