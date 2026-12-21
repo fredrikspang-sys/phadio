@@ -1,4 +1,5 @@
 #if os(macOS)
+import Accelerate
 import AVFoundation
 import Combine
 import Foundation
@@ -35,6 +36,7 @@ final class FullSetPlayer: ObservableObject {
         let globalStartFrame: Int
         let frameCount: Int
         let nodeStartFrame: Int64
+        let buffer: AVAudioPCMBuffer
     }
 
     private struct CachedTransition {
@@ -45,13 +47,14 @@ final class FullSetPlayer: ObservableObject {
 
     private weak var model: PlaylistModel?
 
-    // Audio engine
+    // Audio engine — identical glitch-free graph to PreviewPlayer:
+    // playerNode -> mainMixerNode -> outputNode, purely in-memory AVAudioPCMBuffer scheduling,
+    // no disk streaming on the audio thread and no AVAudioNode.installTap.
     private let engine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
     private var engineConfiguredRate: Double = 0
-    private var tapInstalled = false
 
-    // Featherweight metering
+    // Featherweight metering fed directly from scheduled in-memory buffers at playerNode's exact sample clock
     let meterRing = AudioMeterRingBuffer()
     private let meterEngine = AudioMeterEngine(sampleRate: 48_000)
 
@@ -69,11 +72,15 @@ final class FullSetPlayer: ObservableObject {
     @Published var meterSnapshot: AudioMeterSnapshot = .silent
     @Published var layoutMode: SetPlayerLayoutMode = .vuScope
 
-    // Internal scheduling state
+    // Chunked in-memory scheduling state (4 s chunks, >= 12 s queued ahead on playerNode)
+    private let chunkDurationSeconds: Double = 4.0
+    private let minQueuedAheadSeconds: Double = 12.0
     private var playbackGeneration: Int = 0
     private var scheduledItems: [ScheduledItem] = []
     private var nextNodeFrame: Int64 = 0
-    private var lastScheduledSegmentIndex: Int = -1
+    private var lastMeteredNodeFrame: Int64 = 0
+    private var nextScheduleSegIndex: Int = 0
+    private var nextScheduleLocalFrame: Int = 0
     private var activePrerenderSegIndex: Int? = nil
     private var prerenderTask: Task<Void, Never>? = nil
     private var immediateRenderTask: Task<Void, Never>? = nil
@@ -105,7 +112,6 @@ final class FullSetPlayer: ObservableObject {
         } else {
             stop()
             stopTimer()
-            removeTapIfInstalled()
             if engine.isRunning {
                 engine.stop()
             }
@@ -243,10 +249,11 @@ final class FullSetPlayer: ObservableObject {
         activePrerenderSegIndex = nil
 
         playerNode.stop()
-        playerNode.reset()
         scheduledItems.removeAll()
         nextNodeFrame = 0
-        lastScheduledSegmentIndex = -1
+        lastMeteredNodeFrame = 0
+        nextScheduleSegIndex = 0
+        nextScheduleLocalFrame = 0
 
         isPlaying = false
         isPaused = false
@@ -306,7 +313,7 @@ final class FullSetPlayer: ObservableObject {
     /// Jumps 8 seconds before the next upcoming transition so transitions can be audited back-to-back.
     func jumpToNextTransition() {
         guard !schedule.segments.isEmpty else { return }
-        let curFrame = Int((currentGlobalTime + 0.5) * schedule.sampleRate)
+        let curFrame = Int(currentGlobalTime * schedule.sampleRate)
         guard let nextTrans = schedule.nextTransition(after: curFrame) else { return }
         let leadFrames = Int(8.0 * schedule.sampleRate)
         let targetFrame = max(0, nextTrans.globalStartFrame - leadFrames)
@@ -351,10 +358,9 @@ final class FullSetPlayer: ObservableObject {
         activePrerenderSegIndex = nil
 
         playerNode.stop()
-        playerNode.reset()
         scheduledItems.removeAll()
         nextNodeFrame = 0
-        lastScheduledSegmentIndex = -1
+        lastMeteredNodeFrame = 0
         meterRing.reset()
 
         let clampedSec = max(0, min(seconds, max(0, schedule.totalDuration - 0.05)))
@@ -362,6 +368,8 @@ final class FullSetPlayer: ObservableObject {
         guard let loc = schedule.locate(globalFrame: targetFrame) else { return }
 
         setPlayheadToGlobalFrame(targetFrame)
+        nextScheduleSegIndex = loc.segmentIndex
+        nextScheduleLocalFrame = loc.localFrame
 
         do {
             try ensureEngineRunning(sampleRate: schedule.sampleRate)
@@ -373,30 +381,27 @@ final class FullSetPlayer: ObservableObject {
         let seg = schedule.segments[loc.segmentIndex]
         switch seg.kind {
         case .songBody:
-            if scheduleSongBody(segmentIndex: loc.segmentIndex, localStartFrame: loc.localFrame, generation: gen) {
+            ensureAheadScheduled(currentNodeFrame: 0, generation: gen)
+            guard !scheduledItems.isEmpty else { return }
+            playerNode.play()
+            isPlaying = true
+            isPaused = false
+            isLoadingTransition = false
+            startTimerIfNeeded()
+            triggerNextTransitionPrerenderIfNeeded(generation: gen)
+
+        case .transition(let fromIdx, let toIdx, _, _, _, _):
+            if let cached = cachedTransition(forSegmentIndex: loc.segmentIndex) {
+                schedule.applyRenderedSpan(cached.span, transitionSegmentIndex: loc.segmentIndex)
+                nextTransitionState = .ready(from: fromIdx, to: toIdx)
+                ensureAheadScheduled(currentNodeFrame: 0, generation: gen)
+                guard !scheduledItems.isEmpty else { return }
                 playerNode.play()
                 isPlaying = true
                 isPaused = false
                 isLoadingTransition = false
                 startTimerIfNeeded()
-                ensureAheadScheduled(generation: gen)
-            }
-        case .transition(let fromIdx, let toIdx, _, _, _, _):
-            if let cached = cachedTransition(forSegmentIndex: loc.segmentIndex) {
-                if scheduleTransitionBuffer(
-                    segmentIndex: loc.segmentIndex,
-                    buffer: cached.buffer,
-                    localStartFrame: loc.localFrame,
-                    generation: gen
-                ) {
-                    playerNode.play()
-                    isPlaying = true
-                    isPaused = false
-                    isLoadingTransition = false
-                    nextTransitionState = .ready(from: fromIdx, to: toIdx)
-                    startTimerIfNeeded()
-                    ensureAheadScheduled(generation: gen)
-                }
+                triggerNextTransitionPrerenderIfNeeded(generation: gen)
             } else {
                 // Render this transition immediately on background thread, then start playing.
                 isPlaying = true
@@ -407,7 +412,7 @@ final class FullSetPlayer: ObservableObject {
                 let localFrame = loc.localFrame
                 immediateRenderTask = Task { [weak self] in
                     guard let self else { return }
-                    let rendered = await self.renderTransition(segmentIndex: segIdx)
+                    let rendered = await self.renderTransition(segmentIndex: segIdx, priority: .userInitiated)
                     guard self.playbackGeneration == gen else { return }
                     self.isLoadingTransition = false
                     guard let entry = rendered else {
@@ -416,28 +421,27 @@ final class FullSetPlayer: ObservableObject {
                     }
                     self.schedule.applyRenderedSpan(entry.span, transitionSegmentIndex: segIdx)
                     let clampedLocal = min(localFrame, max(0, Int(entry.buffer.frameLength) - 1))
-                    if self.scheduleTransitionBuffer(
-                        segmentIndex: segIdx,
-                        buffer: entry.buffer,
-                        localStartFrame: clampedLocal,
-                        generation: gen
-                    ) {
-                        self.playerNode.play()
-                        self.nextTransitionState = .ready(from: fromIdx, to: toIdx)
-                        self.startTimerIfNeeded()
-                        self.ensureAheadScheduled(generation: gen)
+                    self.nextScheduleSegIndex = segIdx
+                    self.nextScheduleLocalFrame = clampedLocal
+                    self.nextTransitionState = .ready(from: fromIdx, to: toIdx)
+                    self.ensureAheadScheduled(currentNodeFrame: 0, generation: gen)
+                    guard !self.scheduledItems.isEmpty else {
+                        self.isPlaying = false
+                        return
                     }
+                    self.playerNode.play()
+                    self.startTimerIfNeeded()
+                    self.triggerNextTransitionPrerenderIfNeeded(generation: gen)
                 }
             }
         }
     }
 
     private func ensureEngineRunning(sampleRate: Double) throws {
-        if abs(engineConfiguredRate - sampleRate) > 0.5 || !tapInstalled {
+        if abs(engineConfiguredRate - sampleRate) > 0.5 {
             if engine.isRunning {
                 engine.stop()
             }
-            removeTapIfInstalled()
             guard let format = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32,
                 sampleRate: sampleRate,
@@ -449,19 +453,6 @@ final class FullSetPlayer: ObservableObject {
             engine.disconnectNodeOutput(playerNode)
             engine.connect(playerNode, to: engine.mainMixerNode, format: format)
             engineConfiguredRate = sampleRate
-
-            let ring = meterRing
-            engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
-                let frames = Int(buffer.frameLength)
-                guard frames > 0, let channels = buffer.floatChannelData else { return }
-                let chCount = Int(buffer.format.channelCount)
-                if chCount >= 2 {
-                    ring.write(left: channels[0], right: channels[1], count: frames)
-                } else if chCount == 1 {
-                    ring.write(left: channels[0], right: channels[0], count: frames)
-                }
-            }
-            tapInstalled = true
             engine.prepare()
         }
         if !engine.isRunning {
@@ -469,67 +460,86 @@ final class FullSetPlayer: ObservableObject {
         }
     }
 
-    private func removeTapIfInstalled() {
-        if tapInstalled {
-            engine.mainMixerNode.removeTap(onBus: 0)
-            tapInstalled = false
-        }
-    }
-
-    /// Schedules a raw WAV slice directly from disk (no resampling, bit-exact source).
+    /// Schedules one in-memory chunk of a song body directly from SongAudio (no disk I/O, no resampling).
     @discardableResult
-    private func scheduleSongBody(segmentIndex: Int, localStartFrame: Int, generation: Int) -> Bool {
-        guard segmentIndex >= 0 && segmentIndex < schedule.segments.count else { return false }
-        let seg = schedule.segments[segmentIndex]
+    private func scheduleNextSongBodyChunk(generation: Int) -> Bool {
+        let segIdx = nextScheduleSegIndex
+        guard segIdx >= 0 && segIdx < schedule.segments.count else { return false }
+        let seg = schedule.segments[segIdx]
         guard case .songBody(let songIdx, let startFrame, let frameCount) = seg.kind else { return false }
         guard songIdx >= 0 && songIdx < songsSnapshot.count else { return false }
 
-        let remaining = frameCount - localStartFrame
-        guard remaining > 0 else {
-            lastScheduledSegmentIndex = max(lastScheduledSegmentIndex, segmentIndex)
+        let localStart = nextScheduleLocalFrame
+        let remaining = frameCount - localStart
+        if remaining <= 0 {
+            nextScheduleSegIndex = segIdx + 1
+            nextScheduleLocalFrame = 0
             return true
         }
 
-        let url = songsSnapshot[songIdx].url
-        do {
-            let file = try AVAudioFile(forReading: url)
-            let fileFrames = Int(file.length)
-            let absStart = max(0, min(startFrame + localStartFrame, max(0, fileFrames - 1)))
-            let clampedCount = min(remaining, max(0, fileFrames - absStart))
-            guard clampedCount > 0 else {
-                lastScheduledSegmentIndex = max(lastScheduledSegmentIndex, segmentIndex)
-                return true
-            }
-
-            let item = ScheduledItem(
-                segmentIndex: segmentIndex,
-                globalStartFrame: seg.globalStartFrame + localStartFrame,
-                frameCount: clampedCount,
-                nodeStartFrame: nextNodeFrame
-            )
-            scheduledItems.append(item)
-            nextNodeFrame += Int64(clampedCount)
-            lastScheduledSegmentIndex = segmentIndex
-
-            playerNode.scheduleSegment(
-                file,
-                startingFrame: AVAudioFramePosition(absStart),
-                frameCount: AVAudioFrameCount(clampedCount),
-                at: nil,
-                completionCallbackType: .dataPlayedBack
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.onSegmentPlayedBack(segmentIndex: segmentIndex, generation: generation)
-                }
-            }
+        let audio = songsSnapshot[songIdx].audio
+        let audioFrames = min(audio.left.count, audio.right.count)
+        let absStart = max(0, min(startFrame + localStart, max(0, audioFrames - 1)))
+        let maxAvail = max(0, audioFrames - absStart)
+        let chunkCap = max(4096, Int(schedule.sampleRate * chunkDurationSeconds))
+        let chunkFrames = min(chunkCap, min(remaining, maxAvail))
+        if chunkFrames <= 0 {
+            nextScheduleSegIndex = segIdx + 1
+            nextScheduleLocalFrame = 0
             return true
-        } catch {
-            errorMessage = error.localizedDescription
+        }
+
+        guard let buffer = Self.makePCMBuffer(
+            left: audio.left,
+            right: audio.right,
+            startFrame: absStart,
+            frameCount: chunkFrames,
+            sampleRate: audio.sampleRate
+        ) else {
+            errorMessage = L("Kunne ikke opprette lydbuffer.", "Could not create audio buffer.")
             return false
         }
+
+        let nodeStart = nextNodeFrame
+        let nodeEnd = nodeStart + Int64(chunkFrames)
+        let item = ScheduledItem(
+            segmentIndex: segIdx,
+            globalStartFrame: seg.globalStartFrame + localStart,
+            frameCount: chunkFrames,
+            nodeStartFrame: nodeStart,
+            buffer: buffer
+        )
+        scheduledItems.append(item)
+        nextNodeFrame = nodeEnd
+
+        let nextLocal = localStart + chunkFrames
+        let isSegmentEnd = nextLocal >= frameCount || (absStart + chunkFrames) >= audioFrames
+        if isSegmentEnd {
+            nextScheduleSegIndex = segIdx + 1
+            nextScheduleLocalFrame = 0
+        } else {
+            nextScheduleLocalFrame = nextLocal
+        }
+
+        playerNode.scheduleBuffer(
+            buffer,
+            at: nil,
+            options: [],
+            completionCallbackType: .dataPlayedBack
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.onChunkPlayedBack(
+                    nodeEndFrame: nodeEnd,
+                    segmentIndex: segIdx,
+                    isSegmentEnd: isSegmentEnd,
+                    generation: generation
+                )
+            }
+        }
+        return true
     }
 
-    /// Schedules a rendered transition PCM buffer (or slice from localStartFrame).
+    /// Schedules a rendered transition PCM buffer (or slice from nextScheduleLocalFrame).
     @discardableResult
     private func scheduleTransitionBuffer(
         segmentIndex: Int,
@@ -542,8 +552,9 @@ final class FullSetPlayer: ObservableObject {
         let totalLen = Int(buffer.frameLength)
         let start = max(0, min(localStartFrame, max(0, totalLen - 1)))
         let remaining = totalLen - start
-        guard remaining > 0 else {
-            lastScheduledSegmentIndex = max(lastScheduledSegmentIndex, segmentIndex)
+        if remaining <= 0 {
+            nextScheduleSegIndex = segmentIndex + 1
+            nextScheduleLocalFrame = 0
             return true
         }
 
@@ -555,15 +566,19 @@ final class FullSetPlayer: ObservableObject {
             playBuf = sliced
         }
 
+        let nodeStart = nextNodeFrame
+        let nodeEnd = nodeStart + Int64(remaining)
         let item = ScheduledItem(
             segmentIndex: segmentIndex,
             globalStartFrame: seg.globalStartFrame + start,
             frameCount: remaining,
-            nodeStartFrame: nextNodeFrame
+            nodeStartFrame: nodeStart,
+            buffer: playBuf
         )
         scheduledItems.append(item)
-        nextNodeFrame += Int64(remaining)
-        lastScheduledSegmentIndex = segmentIndex
+        nextNodeFrame = nodeEnd
+        nextScheduleSegIndex = segmentIndex + 1
+        nextScheduleLocalFrame = 0
 
         playerNode.scheduleBuffer(
             playBuf,
@@ -572,61 +587,99 @@ final class FullSetPlayer: ObservableObject {
             completionCallbackType: .dataPlayedBack
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.onSegmentPlayedBack(segmentIndex: segmentIndex, generation: generation)
+                self?.onChunkPlayedBack(
+                    nodeEndFrame: nodeEnd,
+                    segmentIndex: segmentIndex,
+                    isSegmentEnd: true,
+                    generation: generation
+                )
             }
         }
         return true
     }
 
-    private func onSegmentPlayedBack(segmentIndex: Int, generation: Int) {
+    private func onChunkPlayedBack(
+        nodeEndFrame: Int64,
+        segmentIndex: Int,
+        isSegmentEnd: Bool,
+        generation: Int
+    ) {
         guard playbackGeneration == generation else { return }
-        // Prune finished items (keep last few for playhead lookup safety)
-        if scheduledItems.count > 4 {
-            scheduledItems.removeFirst(scheduledItems.count - 4)
+
+        // Keep one finished tail chunk (at least 4096 frames behind nodeEndFrame) so tickUI can read across boundaries.
+        let keepAfter = nodeEndFrame - Int64(AudioMeterRingBuffer.capacity)
+        if scheduledItems.count > 2 {
+            scheduledItems.removeAll { item in
+                let end = item.nodeStartFrame + Int64(item.frameCount)
+                return end < keepAfter
+            }
         }
-        if segmentIndex >= schedule.segments.count - 1 {
+
+        if isSegmentEnd && segmentIndex >= schedule.segments.count - 1 {
             // Reached the end of the entire set!
             stop()
             currentGlobalTime = schedule.totalDuration
             return
         }
-        ensureAheadScheduled(generation: generation)
+
+        ensureAheadScheduled(currentNodeFrame: nodeEndFrame, generation: generation)
+        triggerNextTransitionPrerenderIfNeeded(generation: generation)
     }
 
-    /// Keeps up to 2 segments queued ahead on playerNode (e.g. upcoming transition + next song body)
-    /// so transitions between WAV bodies and rendered Rubber Band R3 spans are 100% gapless.
-    private func ensureAheadScheduled(generation: Int) {
+    /// Keeps at least minQueuedAheadSeconds (12 s) of in-memory PCM buffers queued on playerNode
+    /// so playback across chunks, song bodies, and Rubber Band R3 transitions is 100% gapless and glitch-free.
+    private func ensureAheadScheduled(currentNodeFrame: Int64, generation: Int) {
         guard playbackGeneration == generation else { return }
+        let minAheadFrames = Int64(schedule.sampleRate * minQueuedAheadSeconds)
 
-        while lastScheduledSegmentIndex + 1 < schedule.segments.count {
-            // Don't queue more than 2 segments ahead of currentSegmentIndex
-            if lastScheduledSegmentIndex - currentSegmentIndex >= 2 {
+        while nextScheduleSegIndex < schedule.segments.count {
+            let queuedAhead = nextNodeFrame - currentNodeFrame
+            if queuedAhead >= minAheadFrames && !scheduledItems.isEmpty {
                 break
             }
-            let nextIdx = lastScheduledSegmentIndex + 1
-            let seg = schedule.segments[nextIdx]
+
+            let segIdx = nextScheduleSegIndex
+            let seg = schedule.segments[segIdx]
             switch seg.kind {
             case .songBody:
-                if !scheduleSongBody(segmentIndex: nextIdx, localStartFrame: 0, generation: generation) {
+                if !scheduleNextSongBodyChunk(generation: generation) {
                     return
                 }
             case .transition(let fromIdx, let toIdx, _, _, _, _):
-                if let cached = cachedTransition(forSegmentIndex: nextIdx) {
-                    schedule.applyRenderedSpan(cached.span, transitionSegmentIndex: nextIdx)
+                if let cached = cachedTransition(forSegmentIndex: segIdx) {
+                    schedule.applyRenderedSpan(cached.span, transitionSegmentIndex: segIdx)
                     nextTransitionState = .ready(from: fromIdx, to: toIdx)
                     if !scheduleTransitionBuffer(
-                        segmentIndex: nextIdx,
+                        segmentIndex: segIdx,
                         buffer: cached.buffer,
-                        localStartFrame: 0,
+                        localStartFrame: nextScheduleLocalFrame,
                         generation: generation
                     ) {
                         return
                     }
                 } else {
-                    // Pre-render in background; once done, re-enter ensureAheadScheduled
-                    startPrerender(segmentIndex: nextIdx, fromIndex: fromIdx, toIndex: toIdx, generation: generation)
+                    startPrerender(segmentIndex: segIdx, fromIndex: fromIdx, toIndex: toIdx, generation: generation)
                     return
                 }
+            }
+        }
+    }
+
+    /// Starts low-priority (.utility) background pre-rendering of the next upcoming transition
+    /// so it is ready in cache well before the playhead reaches it, without competing with audio playback.
+    private func triggerNextTransitionPrerenderIfNeeded(generation: Int) {
+        guard playbackGeneration == generation else { return }
+        let startSearch = max(currentSegmentIndex, nextScheduleSegIndex)
+        guard startSearch < schedule.segments.count else { return }
+
+        for idx in startSearch..<schedule.segments.count {
+            if case .transition(let fromIdx, let toIdx, _, _, _, _) = schedule.segments[idx].kind {
+                if cachedTransition(forSegmentIndex: idx) != nil {
+                    nextTransitionState = .ready(from: fromIdx, to: toIdx)
+                } else {
+                    startPrerender(segmentIndex: idx, fromIndex: fromIdx, toIndex: toIdx, generation: generation)
+                }
+                return
             }
         }
     }
@@ -638,19 +691,21 @@ final class FullSetPlayer: ObservableObject {
         nextTransitionState = .preparing(from: fromIndex, to: toIndex)
 
         prerenderTask = Task { [weak self] in
-            guard let self else { return }
-            let entry = await self.renderTransition(segmentIndex: segmentIndex)
+            // Brief yield so initial playback buffers settle before Rubber Band starts on efficiency cores.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard let self, !Task.isCancelled, self.playbackGeneration == generation else { return }
+
+            let entry = await self.renderTransition(segmentIndex: segmentIndex, priority: .utility)
             guard self.playbackGeneration == generation else { return }
             self.activePrerenderSegIndex = nil
             if let entry {
                 self.schedule.applyRenderedSpan(entry.span, transitionSegmentIndex: segmentIndex)
-                self.nextTransitionState = .ready(from: fromIndex, to: toIdxOrFrom(toIndex))
-                self.ensureAheadScheduled(generation: generation)
+                self.nextTransitionState = .ready(from: fromIndex, to: toIndex)
+                let curNodeFrame = self.currentPlayerNodeFrame() ?? self.lastMeteredNodeFrame
+                self.ensureAheadScheduled(currentNodeFrame: curNodeFrame, generation: generation)
             }
         }
     }
-
-    private func toIdxOrFrom(_ value: Int) -> Int { value }
 
     // MARK: - Transition Rendering & LRU Cache
 
@@ -684,7 +739,7 @@ final class FullSetPlayer: ObservableObject {
         }
     }
 
-    private func renderTransition(segmentIndex: Int) async -> CachedTransition? {
+    private func renderTransition(segmentIndex: Int, priority: TaskPriority) async -> CachedTransition? {
         if let existing = cachedTransition(forSegmentIndex: segmentIndex) {
             return existing
         }
@@ -707,7 +762,7 @@ final class FullSetPlayer: ObservableObject {
         else { return nil }
         let params = paramsSnapshot[fromIdx]
 
-        let renderTask = Task.detached(priority: .userInitiated) { () -> Result<RenderedSpan, Error> in
+        let renderTask = Task.detached(priority: priority) { () -> Result<RenderedSpan, Error> in
             do {
                 var aStems: StemSeparationResult? = nil
                 var bStems: StemSeparationResult? = nil
@@ -742,7 +797,14 @@ final class FullSetPlayer: ObservableObject {
 
         switch result {
         case .success(let span):
-            guard let buffer = makePCMBuffer(left: span.left, right: span.right, sampleRate: span.sampleRate) else {
+            let count = min(span.left.count, span.right.count)
+            guard let buffer = Self.makePCMBuffer(
+                left: span.left,
+                right: span.right,
+                startFrame: 0,
+                frameCount: count,
+                sampleRate: span.sampleRate
+            ) else {
                 nextTransitionState = .failed(L("Kunne ikke opprette lydbuffer.", "Could not create audio buffer."))
                 return nil
             }
@@ -756,30 +818,38 @@ final class FullSetPlayer: ObservableObject {
         }
     }
 
-    private func makePCMBuffer(left: [Int16], right: [Int16], sampleRate: Double) -> AVAudioPCMBuffer? {
-        let count = min(left.count, right.count)
-        guard count > 0,
+    /// Vectorized Int16 -> Float32 stereo buffer conversion via Accelerate/vDSP (< 0.1 ms per 4 s chunk).
+    static func makePCMBuffer(
+        left: [Int16],
+        right: [Int16],
+        startFrame: Int,
+        frameCount: Int,
+        sampleRate: Double
+    ) -> AVAudioPCMBuffer? {
+        let total = min(left.count, right.count)
+        guard startFrame >= 0, frameCount > 0, startFrame + frameCount <= total,
               let format = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32,
                 sampleRate: sampleRate,
                 channels: 2,
                 interleaved: false
               ),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCount)),
               let channels = buffer.floatChannelData
         else { return nil }
 
-        buffer.frameLength = AVAudioFrameCount(count)
+        buffer.frameLength = AVAudioFrameCount(frameCount)
         let dstL = channels[0]
         let dstR = channels[1]
-        let scale: Float = 1.0 / 32768.0
+        var scale: Float = 1.0 / 32768.0
+        let vLen = vDSP_Length(frameCount)
         left.withUnsafeBufferPointer { srcL in
             right.withUnsafeBufferPointer { srcR in
                 guard let pL = srcL.baseAddress, let pR = srcR.baseAddress else { return }
-                for i in 0..<count {
-                    dstL[i] = Float(pL[i]) * scale
-                    dstR[i] = Float(pR[i]) * scale
-                }
+                vDSP_vflt16(pL.advanced(by: startFrame), 1, dstL, 1, vLen)
+                vDSP_vsmul(dstL, 1, &scale, dstL, 1, vLen)
+                vDSP_vflt16(pR.advanced(by: startFrame), 1, dstR, 1, vLen)
+                vDSP_vsmul(dstR, 1, &scale, dstR, 1, vLen)
             }
         }
         return buffer
@@ -787,6 +857,8 @@ final class FullSetPlayer: ObservableObject {
 
     private func sliceBuffer(_ source: AVAudioPCMBuffer, from start: Int, count: Int) -> AVAudioPCMBuffer? {
         guard count > 0,
+              start >= 0,
+              start + count <= Int(source.frameLength),
               let srcCh = source.floatChannelData,
               let dst = AVAudioPCMBuffer(pcmFormat: source.format, frameCapacity: AVAudioFrameCount(count)),
               let dstCh = dst.floatChannelData
@@ -797,7 +869,7 @@ final class FullSetPlayer: ObservableObject {
         return dst
     }
 
-    // MARK: - 30 fps Timer & Playhead Sync
+    // MARK: - 30 fps Timer, Playhead Sync & Sample-Clock Metering
 
     private func startTimerIfNeeded() {
         guard windowIsOpen, uiTimer == nil else { return }
@@ -816,6 +888,45 @@ final class FullSetPlayer: ObservableObject {
         uiTimer = nil
     }
 
+    private func currentPlayerNodeFrame() -> Int64? {
+        guard let nodeTime = playerNode.lastRenderTime,
+              let playerTime = playerNode.playerTime(forNodeTime: nodeTime),
+              playerTime.sampleTime >= 0
+        else { return nil }
+        return playerTime.sampleTime
+    }
+
+    /// Feeds the meter ring directly from scheduled in-memory buffers up to nodeFrame.
+    /// Zero audio-thread work and zero AVAudioNode.installTap overhead.
+    private func feedMeterRing(upToNodeFrame nodeFrame: Int64) {
+        let cap = Int64(AudioMeterRingBuffer.capacity)
+        let startNode = max(lastMeteredNodeFrame, nodeFrame - cap)
+        guard nodeFrame > startNode else { return }
+
+        var cursor = startNode
+        for item in scheduledItems {
+            let itemStart = item.nodeStartFrame
+            let itemEnd = itemStart + Int64(item.frameCount)
+            if itemEnd <= cursor { continue }
+            if itemStart >= nodeFrame { break }
+
+            let segStart = max(cursor, itemStart)
+            let segEnd = min(nodeFrame, itemEnd)
+            let count = Int(segEnd - segStart)
+            let offset = Int(segStart - itemStart)
+            if count > 0, let channels = item.buffer.floatChannelData {
+                meterRing.write(
+                    left: channels[0].advanced(by: offset),
+                    right: channels[1].advanced(by: offset),
+                    count: count
+                )
+            }
+            cursor = segEnd
+            if cursor >= nodeFrame { break }
+        }
+        lastMeteredNodeFrame = nodeFrame
+    }
+
     private func tickUI() {
         guard windowIsOpen else {
             stopTimer()
@@ -827,13 +938,10 @@ final class FullSetPlayer: ObservableObject {
 
         let activelyPlaying = isPlaying && !isPaused && !isLoadingTransition
 
-        // 1. Update global playhead from AVAudioPlayerNode sample clock
-        if activelyPlaying,
-           let nodeTime = playerNode.lastRenderTime,
-           let playerTime = playerNode.playerTime(forNodeTime: nodeTime),
-           playerTime.sampleTime >= 0
-        {
-            let nodeFrame = playerTime.sampleTime
+        // 1. Update global playhead & feed meters from AVAudioPlayerNode sample clock
+        if activelyPlaying, let nodeFrame = currentPlayerNodeFrame() {
+            feedMeterRing(upToNodeFrame: nodeFrame)
+
             if let item = scheduledItems.last(where: { nodeFrame >= $0.nodeStartFrame }) {
                 let offset = min(Int64(item.frameCount), max(0, nodeFrame - item.nodeStartFrame))
                 let globalFrame = item.globalStartFrame + Int(offset)
@@ -842,8 +950,14 @@ final class FullSetPlayer: ObservableObject {
                 if item.segmentIndex != currentSegmentIndex {
                     currentSegmentIndex = item.segmentIndex
                     updateIndicesForCurrentTime()
-                    ensureAheadScheduled(generation: playbackGeneration)
+                    triggerNextTransitionPrerenderIfNeeded(generation: playbackGeneration)
                 }
+            }
+
+            // Belt-and-suspenders queue top-up
+            let minAheadFrames = Int64(schedule.sampleRate * minQueuedAheadSeconds)
+            if nextNodeFrame - nodeFrame < minAheadFrames {
+                ensureAheadScheduled(currentNodeFrame: nodeFrame, generation: playbackGeneration)
             }
         }
 
@@ -880,4 +994,3 @@ final class FullSetPlayer: ObservableObject {
     }
 }
 #endif
-

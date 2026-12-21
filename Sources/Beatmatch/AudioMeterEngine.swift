@@ -375,12 +375,12 @@ final class AudioMeterEngine {
             peakHoldR = max(-60, peakHoldR - 18.0 * clampedDT)
         }
 
-        if peakLDB >= -1.0 || vuLDB >= 2.5 {
+        if peakLDB >= -0.5 {
             peakLEDTimerL = 1.5
         } else {
             peakLEDTimerL = max(0, peakLEDTimerL - clampedDT)
         }
-        if peakRDB >= -1.0 || vuRDB >= 2.5 {
+        if peakRDB >= -0.5 {
             peakLEDTimerR = 1.5
         } else {
             peakLEDTimerR = max(0, peakLEDTimerR - clampedDT)
