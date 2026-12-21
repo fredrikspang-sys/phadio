@@ -66,6 +66,90 @@ public struct SongAnalysis: Sendable {
     }
 }
 
+/// Per-stem fade-out and fade-in durations in beats (0 = 50 ms fast click-free edge).
+public struct StemFade: Codable, Equatable, Hashable, Sendable, CustomStringConvertible {
+    /// Allowed beat presets: 0 (50 ms), 0.5 (½b), 1, 2, 4, 8 beats.
+    public static let presets: [Double] = [0, 0.5, 1, 2, 4, 8]
+    public static let defaultFast = StemFade(fadeOutBeats: 0, fadeInBeats: 0)
+
+    /// Fade-out duration in beats when entering mute (0 = 50 ms).
+    public var fadeOutBeats: Double
+    /// Fade-in duration in beats when leaving mute (0 = 50 ms).
+    public var fadeInBeats: Double
+
+    public init(fadeOutBeats: Double = 0, fadeInBeats: Double = 0) {
+        self.fadeOutBeats = max(0, fadeOutBeats)
+        self.fadeInBeats = max(0, fadeInBeats)
+    }
+
+    public var isDefault: Bool {
+        abs(fadeOutBeats) < 1e-6 && abs(fadeInBeats) < 1e-6
+    }
+
+    public var description: String {
+        "\(Self.compactLabel(fadeOutBeats))/\(Self.compactLabel(fadeInBeats))"
+    }
+
+    public static func compactLabel(_ beats: Double, english: Bool = true) -> String {
+        if beats <= 1e-6 { return "50 ms" }
+        let unit = english ? "b" : "s"
+        if abs(beats - 0.5) < 1e-6 { return "½\(unit)" }
+        if abs(beats - beats.rounded()) < 1e-6 {
+            return "\(Int(beats.rounded()))\(unit)"
+        }
+        return String(format: "%.1f%@", beats, unit)
+    }
+}
+
+/// Per-stem fade settings for all four Demucs stems.
+public struct StemFadeSettings: Codable, Equatable, Hashable, Sendable, CustomStringConvertible {
+    public var vocals: StemFade
+    public var drums: StemFade
+    public var bass: StemFade
+    public var other: StemFade
+
+    public static let defaultFast = StemFadeSettings()
+
+    public init(
+        vocals: StemFade = .defaultFast,
+        drums: StemFade = .defaultFast,
+        bass: StemFade = .defaultFast,
+        other: StemFade = .defaultFast
+    ) {
+        self.vocals = vocals
+        self.drums = drums
+        self.bass = bass
+        self.other = other
+    }
+
+    public var isDefault: Bool {
+        vocals.isDefault && drums.isDefault && bass.isDefault && other.isDefault
+    }
+
+    public subscript(_ kind: StemKind) -> StemFade {
+        get {
+            switch kind {
+            case .vocals: return vocals
+            case .drums:  return drums
+            case .bass:   return bass
+            case .other:  return other
+            }
+        }
+        set {
+            switch kind {
+            case .vocals: vocals = newValue
+            case .drums:  drums = newValue
+            case .bass:   bass = newValue
+            case .other:  other = newValue
+            }
+        }
+    }
+
+    public var description: String {
+        "v:\(vocals),d:\(drums),b:\(bass),o:\(other)"
+    }
+}
+
 /// Manual per-transition loop reverse mode (never auto-selected by the planner).
 public enum LoopReverseMode: String, Codable, Sendable, Equatable, CaseIterable {
     case off
@@ -108,6 +192,10 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
     public var aTransitionStems: StemMask?
     /// Optional 4-stem mute mask applied to incoming song B during the transition zone (nil = all stems on).
     public var bTransitionStems: StemMask?
+    /// Optional per-stem fade-out/fade-in durations (in beats) for outgoing song A (nil = 50 ms fast edge).
+    public var aStemFades: StemFadeSettings?
+    /// Optional per-stem fade-out/fade-in durations (in beats) for incoming song B (nil = 50 ms fast edge).
+    public var bStemFades: StemFadeSettings?
     /// Manual loop reverse mode (.off, .reverse, or .forwardThenReverse which extends by +1 loop).
     public var loopReverseMode: LoopReverseMode
     /// When true (with loopReverseMode != .off), fades Track A's reversed loop smoothly to silence ending at Cut (tCut1).
@@ -163,6 +251,8 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         aLoopLowpass: Bool? = nil,
         aTransitionStems: StemMask? = nil,
         bTransitionStems: StemMask? = nil,
+        aStemFades: StemFadeSettings? = nil,
+        bStemFades: StemFadeSettings? = nil,
         loopReverseMode: LoopReverseMode = .off,
         reverseLoop: Bool? = nil,
         reverseLoopFadeToCut: Bool = false,
@@ -191,6 +281,8 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         self.aLoopLowpass = aLoopLowpass
         self.aTransitionStems = aTransitionStems
         self.bTransitionStems = bTransitionStems
+        self.aStemFades = aStemFades
+        self.bStemFades = bStemFades
         if loopReverseMode != .off {
             self.loopReverseMode = loopReverseMode
         } else if let legacy = reverseLoop {
@@ -206,7 +298,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         case tonalityDB, melodicMarginDB, highMarginDB
         case rampBars, bEntryBeat, aCutFinishBeat, bassSwapBeat
         case lowHz, highHz, aFaderDB, bGainDB, ceilingDBTP, echoCutOffsetBeats, teaserDisabled, aLoopLowpass
-        case aTransitionStems, bTransitionStems
+        case aTransitionStems, bTransitionStems, aStemFades, bStemFades
         case loopReverseMode, reverseLoop, reverseLoopFadeToCut
         case minLoopPositionPercent
     }
@@ -235,6 +327,8 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         try c.encodeIfPresent(aLoopLowpass, forKey: .aLoopLowpass)
         try c.encodeIfPresent(aTransitionStems, forKey: .aTransitionStems)
         try c.encodeIfPresent(bTransitionStems, forKey: .bTransitionStems)
+        try c.encodeIfPresent(aStemFades, forKey: .aStemFades)
+        try c.encodeIfPresent(bStemFades, forKey: .bStemFades)
         try c.encode(loopReverseMode, forKey: .loopReverseMode)
         try c.encode(reverseLoopFadeToCut, forKey: .reverseLoopFadeToCut)
         try c.encode(minLoopPositionPercent, forKey: .minLoopPositionPercent)
@@ -264,6 +358,8 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         self.aLoopLowpass = try c.decodeIfPresent(Bool.self, forKey: .aLoopLowpass)
         self.aTransitionStems = try c.decodeIfPresent(StemMask.self, forKey: .aTransitionStems)
         self.bTransitionStems = try c.decodeIfPresent(StemMask.self, forKey: .bTransitionStems)
+        self.aStemFades = try c.decodeIfPresent(StemFadeSettings.self, forKey: .aStemFades)
+        self.bStemFades = try c.decodeIfPresent(StemFadeSettings.self, forKey: .bStemFades)
         if let mode = try c.decodeIfPresent(LoopReverseMode.self, forKey: .loopReverseMode) {
             self.loopReverseMode = mode
         } else if let legacy = try c.decodeIfPresent(Bool.self, forKey: .reverseLoop), legacy {

@@ -676,12 +676,24 @@ private struct TransitionPane: View {
 
     private var stemsTransitionSection: some View {
         let _ = model.stemCacheVersion
+        let hasCustomFades = !(settings.wrappedValue.aStemFades?.isDefault ?? true)
+            || !(settings.wrappedValue.bStemFades?.isDefault ?? true)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Label(lang.t("Stems i overgangen (CoreML)", "Transition Stems (CoreML)"), systemImage: "slider.horizontal.3")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
+                if hasCustomFades {
+                    Button(lang.t("Nullstill fade", "Reset Fades")) {
+                        settings.wrappedValue.aStemFades = nil
+                        settings.wrappedValue.bStemFades = nil
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.orange)
+                    .help(lang.t("Sett alle stem-fades tilbake til 50 ms.", "Reset all stem fades back to 50 ms."))
+                }
                 Text(lang.t("Valgfritt · Alt+klikk = Solo", "Optional · Option+click = Solo"))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
@@ -696,7 +708,14 @@ private struct TransitionPane: View {
                     set: { next in
                         settings.wrappedValue.aTransitionStems = next.isAllOn ? nil : next
                     }
-                )
+                ),
+                fades: Binding(
+                    get: { settings.wrappedValue.aStemFades ?? .defaultFast },
+                    set: { next in
+                        settings.wrappedValue.aStemFades = next.isDefault ? nil : next
+                    }
+                ),
+                showFadeIn: false
             )
 
             transitionStemRow(
@@ -708,7 +727,14 @@ private struct TransitionPane: View {
                     set: { next in
                         settings.wrappedValue.bTransitionStems = next.isAllOn ? nil : next
                     }
-                )
+                ),
+                fades: Binding(
+                    get: { settings.wrappedValue.bStemFades ?? .defaultFast },
+                    set: { next in
+                        settings.wrappedValue.bStemFades = next.isDefault ? nil : next
+                    }
+                ),
+                showFadeIn: true
             )
 
             if let err = model.stemSeparationError {
@@ -732,83 +758,212 @@ private struct TransitionPane: View {
         label: String,
         buttonTitle: String,
         song: SongItem,
-        mask: Binding<StemMask>
+        mask: Binding<StemMask>,
+        fades: Binding<StemFadeSettings>,
+        showFadeIn: Bool
     ) -> some View {
         let path = song.url.path
         let progress = model.stemSeparationProgress[path]
         let hasCached = model.hasCachedStems(for: song)
+        let mutedKinds = StemKind.displayOrder.filter { !mask.wrappedValue[$0] }
 
-        return HStack(spacing: 8) {
-            Text(label)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 96, alignment: .leading)
-
-            if let progress {
-                ProgressView(value: progress, total: 1.0)
-                    .controlSize(.small)
-                    .frame(width: 120)
-                Text("\(Int((progress * 100).rounded())) %")
-                    .font(.caption.monospacedDigit())
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(label)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
-                Spacer()
-            } else if hasCached {
-                ForEach(StemKind.displayOrder, id: \.self) { kind in
-                    let active = mask.wrappedValue[kind]
-                    let tint = transitionStemColor(for: kind)
+                    .frame(width: 96, alignment: .leading)
+
+                if let progress {
+                    ProgressView(value: progress, total: 1.0)
+                        .controlSize(.small)
+                        .frame(width: 120)
+                    Text("\(Int((progress * 100).rounded())) %")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                } else if hasCached {
+                    ForEach(StemKind.displayOrder, id: \.self) { kind in
+                        let active = mask.wrappedValue[kind]
+                        let tint = transitionStemColor(for: kind)
+                        Button {
+                            var next = mask.wrappedValue
+                            if NSEvent.modifierFlags.contains(.option) {
+                                next.solo(kind)
+                            } else {
+                                next[kind] = !active
+                            }
+                            mask.wrappedValue = next
+                        } label: {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(active ? Color.white : tint.opacity(0.45))
+                                    .frame(width: 5, height: 5)
+                                Text(kind.label(english: lang.isEnglish))
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(active ? tint : Color.primary.opacity(0.06))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(tint.opacity(active ? 0.9 : 0.25), lineWidth: 1)
+                            )
+                            .foregroundStyle(active ? Color.white : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(lang.t("Demp/aktiver \(kind.norwegianLabel.lowercased()) for \(label.lowercased()) i overgangen. Alt+klikk = Solo.", "Mute/unmute \(kind.englishLabel.lowercased()) for \(label.lowercased()) in the transition. Option+click = Solo."))
+                    }
+                    if mask.wrappedValue.anyMuted {
+                        Button(lang.t("Alle på", "All On")) {
+                            mask.wrappedValue = .allOn
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                } else {
                     Button {
-                        var next = mask.wrappedValue
-                        if NSEvent.modifierFlags.contains(.option) {
-                            next.solo(kind)
-                        } else {
-                            next[kind] = !active
-                        }
-                        mask.wrappedValue = next
+                        model.separateStems(for: song)
                     } label: {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(active ? Color.white : tint.opacity(0.45))
-                                .frame(width: 5, height: 5)
-                            Text(kind.label(english: lang.isEnglish))
-                                .font(.caption2.weight(.semibold))
+                        Label(buttonTitle, systemImage: "waveform.path.ecg")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(lang.t("Deler \(song.url.lastPathComponent) lokalt i 4 stems med CoreML og lagrer i cache.", "Splits \(song.url.lastPathComponent) locally into 4 stems with CoreML and caches the result."))
+                    Spacer()
+                }
+            }
+
+            if hasCached && progress == nil && !mutedKinds.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Text(lang.t("Toning", "Fade"))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 96, alignment: .leading)
+                        .padding(.top, 3)
+
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: showFadeIn ? 186 : 124), spacing: 6, alignment: .leading)],
+                        alignment: .leading,
+                        spacing: 5
+                    ) {
+                        ForEach(mutedKinds, id: \.self) { kind in
+                            stemFadeChip(
+                                kind: kind,
+                                fade: Binding(
+                                    get: { fades.wrappedValue[kind] },
+                                    set: { next in
+                                        var updated = fades.wrappedValue
+                                        updated[kind] = next
+                                        fades.wrappedValue = updated
+                                    }
+                                ),
+                                showFadeIn: showFadeIn
+                            )
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(active ? tint : Color.primary.opacity(0.06))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(tint.opacity(active ? 0.9 : 0.25), lineWidth: 1)
-                        )
-                        .foregroundStyle(active ? Color.white : Color.secondary)
                     }
-                    .buttonStyle(.plain)
-                    .help(lang.t("Demp/aktiver \(kind.norwegianLabel.lowercased()) for \(label.lowercased()) i overgangen. Alt+klikk = Solo.", "Mute/unmute \(kind.englishLabel.lowercased()) for \(label.lowercased()) in the transition. Option+click = Solo."))
                 }
-                if mask.wrappedValue.anyMuted {
-                    Button(lang.t("Alle på", "All On")) {
-                        mask.wrappedValue = .allOn
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                }
-                Spacer()
-            } else {
-                Button {
-                    model.separateStems(for: song)
-                } label: {
-                    Label(buttonTitle, systemImage: "waveform.path.ecg")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help(lang.t("Deler \(song.url.lastPathComponent) lokalt i 4 stems med CoreML og lagrer i cache.", "Splits \(song.url.lastPathComponent) locally into 4 stems with CoreML and caches the result."))
-                Spacer()
             }
         }
+    }
+
+    private func stemFadeChip(
+        kind: StemKind,
+        fade: Binding<StemFade>,
+        showFadeIn: Bool
+    ) -> some View {
+        let tint = transitionStemColor(for: kind)
+        return HStack(spacing: 5) {
+            Circle()
+                .fill(tint.opacity(0.85))
+                .frame(width: 5, height: 5)
+            Text(kind.label(english: lang.isEnglish))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            stemFadeBeatMenu(
+                prefix: lang.t("Ut", "Out"),
+                beats: Binding(
+                    get: { fade.wrappedValue.fadeOutBeats },
+                    set: { fade.wrappedValue.fadeOutBeats = $0 }
+                ),
+                helpText: lang.t(
+                    "Uttoningstid når \(kind.norwegianLabel.lowercased()) dempes (50 ms eller slag).",
+                    "Fade-out duration when \(kind.englishLabel.lowercased()) is muted (50 ms or beats)."
+                )
+            )
+
+            if showFadeIn {
+                stemFadeBeatMenu(
+                    prefix: lang.t("Inn", "In"),
+                    beats: Binding(
+                        get: { fade.wrappedValue.fadeInBeats },
+                        set: { fade.wrappedValue.fadeInBeats = $0 }
+                    ),
+                    helpText: lang.t(
+                        "Inntoningstid når \(kind.norwegianLabel.lowercased()) glir tilbake ved overtakelse.",
+                        "Fade-in duration as \(kind.englishLabel.lowercased()) swells back in toward handoff."
+                    )
+                )
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(tint.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(tint.opacity(0.24), lineWidth: 1)
+        )
+    }
+
+    private func stemFadeBeatMenu(
+        prefix: String,
+        beats: Binding<Double>,
+        helpText: String
+    ) -> some View {
+        let isCustom = beats.wrappedValue > 1e-6
+        return Menu {
+            ForEach(StemFade.presets, id: \.self) { preset in
+                Button {
+                    beats.wrappedValue = preset
+                } label: {
+                    let label = StemFade.compactLabel(preset, english: lang.isEnglish)
+                    if abs(beats.wrappedValue - preset) < 1e-6 {
+                        Label(label, systemImage: "checkmark")
+                    } else {
+                        Text(label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 2) {
+                Text(prefix)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(StemFade.compactLabel(beats.wrappedValue, english: lang.isEnglish))
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(isCustom ? Color.orange : Color.primary)
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color.primary.opacity(isCustom ? 0.10 : 0.05))
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(helpText)
     }
 
     private func transitionStemColor(for kind: StemKind) -> Color {

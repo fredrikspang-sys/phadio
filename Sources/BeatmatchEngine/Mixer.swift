@@ -83,6 +83,8 @@ public enum MixRenderer {
             warnings.append("The loop sits too close to the start of this span to leave a bit-exact lead-in.")
         }
         let stemFade = Math.iround(0.05 * sr)
+        let aBeatSec = aGrid.period > 0 ? aGrid.period : 60.0 / max(40.0, aGrid.bpm)
+        let bBeatSec = bGrid.period > 0 ? bGrid.period : 60.0 / max(40.0, bGrid.bpm)
         let effectiveA: SongAudio
         if let maskA = parameters.aTransitionStems, maskA.anyMuted, let stemsA = aStems {
             effectiveA = stemsA.applyingMask(
@@ -90,7 +92,9 @@ public enum MixRenderer {
                 to: a,
                 zoneStart: max(0, geometry.loopStartSample - stemFade),
                 zoneEnd: a.frameCount,
-                fadeFrames: stemFade
+                fadeFrames: stemFade,
+                fades: parameters.aStemFades,
+                beatDurationSeconds: aBeatSec
             )
         } else {
             effectiveA = a
@@ -103,7 +107,9 @@ public enum MixRenderer {
                 to: b,
                 zoneStart: max(0, bEntrySample - stemFade),
                 zoneEnd: min(b.frameCount, geometry.bHandoffSource),
-                fadeFrames: stemFade
+                fadeFrames: stemFade,
+                fades: parameters.bStemFades,
+                beatDurationSeconds: bBeatSec
             )
         } else {
             effectiveB = b

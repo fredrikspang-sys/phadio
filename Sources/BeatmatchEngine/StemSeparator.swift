@@ -161,15 +161,18 @@ public struct StemSeparationResult: Sendable {
         return (l, r)
     }
 
-    /// Builds a SongAudio where samples inside [zoneStart, zoneEnd) use the 64-bit summed stems
-    /// according to mask, with a smooth raised-cosine crossfade (fadeFrames) at boundaries
-    /// so lead-in and lead-out remain bit-exact.
+    /// Builds a SongAudio where samples inside [zoneStart, zoneEnd) apply 64-bit subtractive
+    /// raised-cosine masking for each muted stem: out = orig - sum(stem_k * muteDepth_k(t)).
+    /// Unmuted stems stay 100% bit-exact original audio, and samples outside [zoneStart, zoneEnd)
+    /// are copied untouched.
     public func applyingMask(
         _ mask: StemMask,
         to base: SongAudio,
         zoneStart: Int,
         zoneEnd: Int,
-        fadeFrames: Int = 2400
+        fadeFrames: Int = 2400,
+        fades: StemFadeSettings? = nil,
+        beatDurationSeconds: Double = 0.5
     ) -> SongAudio {
         guard mask.anyMuted, frameCount == base.frameCount, abs(sampleRate - base.sampleRate) < 1.0 else {
             return base
@@ -177,42 +180,78 @@ public struct StemSeparationResult: Sendable {
         let n = base.frameCount
         let z0 = max(0, min(n, zoneStart))
         let z1 = max(z0, min(n, zoneEnd))
-        guard z1 > z0 else { return base }
+        let zoneLen = z1 - z0
+        guard zoneLen > 0 else { return base }
+
+        let defaultFade = max(1, fadeFrames)
+        let beatSec = max(0.05, beatDurationSeconds)
+
+        var mutedEntries: [(buf: StereoAudioBuffer, fadeOut: Int, fadeIn: Int)] = []
+        mutedEntries.reserveCapacity(4)
+        for kind in StemKind.allCases where !mask[kind] {
+            guard let buf = stems[kind] else { continue }
+            let stemFade = fades?[kind] ?? .defaultFast
+            let rawOut = stemFade.fadeOutBeats > 1e-6
+                ? max(1, Math.iround(stemFade.fadeOutBeats * beatSec * sampleRate))
+                : defaultFade
+            let rawIn = stemFade.fadeInBeats > 1e-6
+                ? max(1, Math.iround(stemFade.fadeInBeats * beatSec * sampleRate))
+                : defaultFade
+
+            let hasEntryFade = (z0 > 0) || (stemFade.fadeOutBeats > 1e-6)
+            let hasExitFade = z1 < n
+
+            var effOut = hasEntryFade ? rawOut : 0
+            var effIn = hasExitFade ? rawIn : 0
+            if effOut + effIn > zoneLen {
+                if effOut > 0 && effIn > 0 {
+                    if zoneLen == 1 {
+                        effOut = 1
+                        effIn = 0
+                    } else {
+                        let scale = Double(zoneLen) / Double(effOut + effIn)
+                        effOut = max(1, min(zoneLen - 1, Int((Double(effOut) * scale).rounded(.down))))
+                        effIn = max(1, zoneLen - effOut)
+                    }
+                } else if effOut > zoneLen {
+                    effOut = zoneLen
+                } else if effIn > zoneLen {
+                    effIn = zoneLen
+                }
+            }
+            mutedEntries.append((buf: buf, fadeOut: effOut, fadeIn: effIn))
+        }
+
+        guard !mutedEntries.isEmpty else { return base }
 
         var outL = base.left
         var outR = base.right
-        let fade = max(1, min(fadeFrames, (z1 - z0) / 2))
-
-        let vBuf = mask.vocals ? stems[.vocals] : nil
-        let dBuf = mask.drums  ? stems[.drums]  : nil
-        let bBuf = mask.bass   ? stems[.bass]   : nil
-        let oBuf = mask.other  ? stems[.other]  : nil
 
         for i in z0..<z1 {
-            var sL = 0.0
-            var sR = 0.0
-            if let b = vBuf { sL += Double(b.left[i]); sR += Double(b.right[i]) }
-            if let b = dBuf { sL += Double(b.left[i]); sR += Double(b.right[i]) }
-            if let b = bBuf { sL += Double(b.left[i]); sR += Double(b.right[i]) }
-            if let b = oBuf { sL += Double(b.left[i]); sR += Double(b.right[i]) }
-
-            var blend = 1.0
             let fromStart = i - z0
             let toEnd = (z1 - 1) - i
-            if z0 > 0 && fromStart < fade {
-                let t = Double(fromStart) / Double(fade)
-                blend = 0.5 - 0.5 * cos(Double.pi * t)
-            } else if z1 < n && toEnd < fade {
-                let t = Double(toEnd) / Double(fade)
-                blend = 0.5 - 0.5 * cos(Double.pi * t)
+            var mixedL = Double(base.left[i]) / 32768.0
+            var mixedR = Double(base.right[i]) / 32768.0
+
+            for entry in mutedEntries {
+                let muteDepth: Double
+                if entry.fadeOut > 0 && fromStart < entry.fadeOut {
+                    let t = Double(fromStart) / Double(entry.fadeOut)
+                    muteDepth = 0.5 - 0.5 * cos(Double.pi * t)
+                } else if entry.fadeIn > 0 && toEnd < entry.fadeIn {
+                    let t = Double(toEnd) / Double(entry.fadeIn)
+                    muteDepth = 0.5 - 0.5 * cos(Double.pi * t)
+                } else {
+                    muteDepth = 1.0
+                }
+                mixedL -= Double(entry.buf.left[i]) * muteDepth
+                mixedR -= Double(entry.buf.right[i]) * muteDepth
             }
 
-            let origL = Double(base.left[i]) / 32768.0
-            let origR = Double(base.right[i]) / 32768.0
-            let mixedL = origL * (1.0 - blend) + sL * blend
-            let mixedR = origR * (1.0 - blend) + sR * blend
-            outL[i] = Int16(max(-32768.0, min(32767.0, (mixedL * 32768.0).rounded())))
-            outR[i] = Int16(max(-32768.0, min(32767.0, (mixedR * 32768.0).rounded())))
+            let clampedL = max(-1.0, min(1.0, mixedL))
+            let clampedR = max(-1.0, min(1.0, mixedR))
+            outL[i] = Int16(max(-32768.0, min(32767.0, (clampedL * 32768.0).rounded())))
+            outR[i] = Int16(max(-32768.0, min(32767.0, (clampedR * 32768.0).rounded())))
         }
         return SongAudio(sampleRate: base.sampleRate, left: outL, right: outR)
     }
