@@ -106,6 +106,8 @@ enum Norwegian {
         "Rendering the playlist…": "Rendrer spillelisten…",
         "No clean rhythm-only segment in the outgoing song. A loop would carry melody or humming into the next track. Set a loop start to override this, or raise the tonality threshold if a borderline bar should count as rhythm.": "Ingen ren rytme-sløyfe i låten som går ut. En sløyfe ville tatt med melodi eller nynning. Sett et sløyfestart for å overstyre, eller hev tonalitetsgrensen hvis en takt på grensen skal telle som rytme.",
         "No rhythmic segment found in the outgoing song. Set a loop start manually to override.": "Ingen rytmisk del funnet i låten som går ut. Sett sløyfestart manuelt for å overstyre.",
+        "Sparse or irregular beat grid in the outgoing song — using best-effort loop fallback. Check by ear or set a manual loop start.": "Glissent eller ujevnt taktrutenett i låten som går ut – bruker beste-mulig sløyfe. Hør over overgangen eller sett sløyfestart manuelt.",
+        "Manual loop start was clamped to fit inside the outgoing song.": "Manuelt sløyfestart ble tilpasset for å få plass i låten som går ut.",
         "The loop is on a bar, but not on the phrase downbeat the grid preferred.": "Sløyfen ligger på en takt, men ikke på frase-nedslaget rutenettet foretrakk.",
         "These two songs are not the same sample rate.": "Disse to låtene har ikke samme samplerate. Phadio sampler ikke om.",
         "The bass crossover is too close to the Nyquist frequency.": "Bassdelingen ligger for nær Nyquist-frekvensen.",

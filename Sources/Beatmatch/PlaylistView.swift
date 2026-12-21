@@ -243,6 +243,9 @@ struct PlaylistView: View {
                 if plan?.refused == true {
                     return (.red, lang.t("Overgang avvist", "Transition refused"))
                 }
+                if plan?.loop?.sparseFallback == true {
+                    return (.red, lang.t("Glissent taktrutenett (beste-mulig sløyfe)", "Sparse beat grid (best-effort loop)"))
+                }
                 if hasWarnings || (measured.map { $0.safetyGainDB < -0.05 } ?? false) {
                     return (.orange, lang.t("Advarsler eller sikkerhetsdemping", "Warnings or safety attenuation"))
                 }
@@ -493,7 +496,8 @@ private struct TransitionPane: View {
             }
             if let plan, !plan.warnings.isEmpty {
                 ForEach(plan.warnings, id: \.self) { warning in
-                    banner(Norwegian.surface(warning), color: .orange)
+                    let isFallback = warning.hasPrefix("Sparse or irregular beat grid")
+                    banner(Norwegian.surface(warning), color: isFallback ? .red : .orange)
                 }
             }
             if let key = Optional(model.pairKey(from, to)), let warnings = model.renderWarnings[key] {
@@ -553,7 +557,9 @@ private struct TransitionPane: View {
                 loop.startBeat,
                 loop.bars,
                 loop.lengthBeats,
-                loop.clean ? lang.t("Ren rytme.", "Clean rhythm.") : lang.t("Rytme med vokal/melodi.", "Rhythm with vocals/melody.")
+                loop.sparseFallback
+                    ? lang.t("Beste-mulig sløyfe (glissent rutenett).", "Best-effort loop (sparse grid).")
+                    : (loop.clean ? lang.t("Ren rytme.", "Clean rhythm.") : lang.t("Rytme med vokal/melodi.", "Rhythm with vocals/melody."))
             ))
             Text(String(
                 format: lang.t("B inn %@ · kutt %@–%@ · bassbytte %@", "B in %@ · cut %@–%@ · bass swap %@"),

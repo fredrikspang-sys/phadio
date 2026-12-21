@@ -11,6 +11,9 @@ public struct LoopPick: Sendable, Equatable {
     public var onPreferredPhrase: Bool
     /// True when picked by the AI-assisted (Apple SoundAnalysis) 1- or 2-bar rhythm-pocket fallback.
     public var rhythmPocket: Bool = false
+    /// True when no contiguous rhythmic segment existed (e.g. sparse or polymetric beat grid)
+    /// and a best-effort fallback loop on the continuous grid was chosen.
+    public var sparseFallback: Bool = false
 
     public var bars: Int { lengthBeats / 4 }
 
@@ -20,7 +23,8 @@ public struct LoopPick: Sendable, Equatable {
         meanTonality: Double,
         meanMelodic: Double,
         clean: Bool,
-        onPreferredPhrase: Bool
+        onPreferredPhrase: Bool,
+        sparseFallback: Bool = false
     ) {
         self.startBeat = startBeat
         self.lengthBeats = lengthBeats
@@ -28,6 +32,7 @@ public struct LoopPick: Sendable, Equatable {
         self.meanMelodic = meanMelodic
         self.clean = clean
         self.onPreferredPhrase = onPreferredPhrase
+        self.sparseFallback = sparseFallback
     }
 }
 
@@ -110,22 +115,206 @@ public enum LoopDetector {
     }
 
     /// Evaluate one explicit segment. Used when the listener overrides the start.
-    public static func inspect(beats: [ClassifiedBeat], start: Int, length: Int) -> LoopPick? {
-        let byIndex = Dictionary(uniqueKeysWithValues: beats.map { ($0.index, $0) })
-        var chosen: [ClassifiedBeat] = []
-        for k in start..<(start + length) {
-            guard let beat = byIndex[k] else { return nil }
-            chosen.append(beat)
+    /// Allows sparse/missing beat indices using the continuous grid when provided,
+    /// rejecting only segments that are shorter than 4 beats or outside the song bounds.
+    public static func inspect(
+        beats: [ClassifiedBeat],
+        start: Int,
+        length: Int,
+        grid: BeatGrid? = nil,
+        outgoingFrames: Int? = nil
+    ) -> LoopPick? {
+        guard length >= 4 else { return nil }
+        if let grid {
+            guard grid.sampleRate > 0, grid.period > 0 else { return nil }
+            let startSample = Math.iround(grid.time(start) * grid.sampleRate)
+            let lengthSamples = Math.iround(Double(length) * grid.period * grid.sampleRate)
+            guard startSample >= 0, lengthSamples > 32 else { return nil }
+            if let frames = outgoingFrames, startSample + lengthSamples > frames {
+                return nil
+            }
+        } else {
+            guard start >= 0 else { return nil }
         }
-        let clean = chosen.allSatisfy { !$0.tonal && $0.rhythmPresent }
+        let byIndex = Dictionary(uniqueKeysWithValues: beats.map { ($0.index, $0) })
+        let chosen = (start..<(start + length)).compactMap { byIndex[$0] }
+        let complete = chosen.count == length
+        let clean = complete && chosen.allSatisfy { !$0.tonal && $0.rhythmPresent }
         return LoopPick(
             startBeat: start,
             lengthBeats: length,
-            meanTonality: Math.mean(chosen.map(\.tonality)),
-            meanMelodic: Math.mean(chosen.map(\.melodic)),
+            meanTonality: chosen.isEmpty ? 0.0 : Math.mean(chosen.map(\.tonality)),
+            meanMelodic: chosen.isEmpty ? -60.0 : Math.mean(chosen.map(\.melodic)),
             clean: clean,
             onPreferredPhrase: true
         )
+    }
+
+    /// Best-effort fallback when no contiguous clean or rhythmic segment exists
+    /// (e.g. sparse or polymetric beat grids). Evaluates windows on the continuous
+    /// beat grid even when intermediate beats are missing, preferring late-track
+    /// downbeat-aligned windows with good beat coverage and calmer vocal/melodic energy.
+    public static func pickSparseFallback(
+        beats: [ClassifiedBeat],
+        grid: BeatGrid,
+        allowedLengths: [Int] = [16, 8],
+        outgoingFrames: Int? = nil,
+        soundScores: [Int: BeatSoundScore] = [:]
+    ) -> LoopPick? {
+        let sr = grid.sampleRate
+        let period = grid.period
+        guard sr > 0, period > 0 else { return nil }
+
+        let maxBeatHint = max(beats.map(\.index).max() ?? 0, grid.indices.max() ?? 0)
+        let maxFrames: Int
+        if let outgoingFrames, outgoingFrames > 0 {
+            maxFrames = outgoingFrames
+        } else {
+            maxFrames = max(64, Math.iround(grid.time(maxBeatHint + 1) * sr))
+        }
+
+        let minStart = max(0, Int(ceil(-grid.c0 / period)))
+        let totalBeats = max(minStart + 1, Int(floor((Double(maxFrames) / sr - grid.c0) / period)))
+        let lateStart = minStart + Int(Double(max(0, totalBeats - minStart)) * 0.65)
+        let down = positiveMod(grid.downbeatMod4, 4)
+        let byIndex = Dictionary(uniqueKeysWithValues: beats.map { ($0.index, $0) })
+
+        func fits(_ start: Int, _ length: Int) -> Bool {
+            let s0 = Math.iround(grid.time(start) * sr)
+            let len = Math.iround(Double(length) * period * sr)
+            return s0 >= 0 && len > 32 && s0 + len <= maxFrames
+        }
+
+        var lengthsToTry: [Int] = []
+        for l in allowedLengths where l >= 4 && !lengthsToTry.contains(l) {
+            lengthsToTry.append(l)
+        }
+        for l in [8, 4] where !lengthsToTry.contains(l) {
+            lengthsToTry.append(l)
+        }
+
+        struct SparseCandidate {
+            var startBeat: Int
+            var lengthBeats: Int
+            var coverage: Double
+            var rhythmicCoverage: Double
+            var meanTonality: Double
+            var meanMelodic: Double
+            var meanVocal: Double
+            var onDownbeat: Bool
+        }
+
+        func evaluate(start: Int, length: Int) -> SparseCandidate {
+            let present = (start..<(start + length)).compactMap { byIndex[$0] }
+            let n = Double(length)
+            let coverage = Double(present.count) / n
+            let rhythmic = Double(present.filter(\.rhythmPresent).count) / n
+            let meanTonality = present.isEmpty ? 0.0 : Math.mean(present.map(\.tonality))
+            let meanMelodic = present.isEmpty ? -60.0 : Math.mean(present.map(\.melodic))
+            let vocalValues = (start..<(start + length)).compactMap { soundScores[$0]?.vocal }
+            let meanVocal = vocalValues.isEmpty ? 0.0 : Math.mean(vocalValues)
+            return SparseCandidate(
+                startBeat: start,
+                lengthBeats: length,
+                coverage: coverage,
+                rhythmicCoverage: rhythmic,
+                meanTonality: meanTonality,
+                meanMelodic: meanMelodic,
+                meanVocal: meanVocal,
+                onDownbeat: positiveMod(start, 4) == down
+            )
+        }
+
+        func bestIn(_ pool: [SparseCandidate]) -> SparseCandidate? {
+            pool.min { lhs, rhs in
+                // Prefer windows that actually have rhythmic beats detected
+                let lhsHasRhythm = lhs.rhythmicCoverage > 0
+                let rhsHasRhythm = rhs.rhythmicCoverage > 0
+                if lhsHasRhythm != rhsHasRhythm { return lhsHasRhythm }
+                // Prefer lower vocal presence (0.10 buckets)
+                let lhsVoc = Int(lhs.meanVocal / 0.10)
+                let rhsVoc = Int(rhs.meanVocal / 0.10)
+                if lhsVoc != rhsVoc { return lhsVoc < rhsVoc }
+                // Prefer higher beat coverage (0.25 buckets)
+                let lhsCov = Int(lhs.coverage / 0.25)
+                let rhsCov = Int(rhs.coverage / 0.25)
+                if lhsCov != rhsCov { return lhsCov > rhsCov }
+                // Prefer calmer melodic level (3 dB buckets)
+                let lhsMel = Int((lhs.meanMelodic / 3.0).rounded())
+                let rhsMel = Int((rhs.meanMelodic / 3.0).rounded())
+                if lhsMel != rhsMel { return lhsMel < rhsMel }
+                // Prefer later in the song (outro)
+                return lhs.startBeat > rhs.startBeat
+            }
+        }
+
+        // First search downbeat-aligned windows in the late region (last ~35%),
+        // then downbeat-aligned windows across the full song, then any valid window.
+        for length in lengthsToTry {
+            var lateDownbeat: [SparseCandidate] = []
+            var allDownbeat: [SparseCandidate] = []
+            var start = minStart
+            let rem = positiveMod(down - positiveMod(start, 4), 4)
+            start += rem
+            while fits(start, length) {
+                let c = evaluate(start: start, length: length)
+                if c.coverage > 0 {
+                    allDownbeat.append(c)
+                    if start >= lateStart {
+                        lateDownbeat.append(c)
+                    }
+                }
+                start += 4
+            }
+            if let best = bestIn(lateDownbeat) ?? bestIn(allDownbeat) {
+                return LoopPick(
+                    startBeat: best.startBeat,
+                    lengthBeats: best.lengthBeats,
+                    meanTonality: best.meanTonality,
+                    meanMelodic: best.meanMelodic,
+                    clean: false,
+                    onPreferredPhrase: false,
+                    sparseFallback: true
+                )
+            }
+        }
+
+        // Ultimate safety net: even if zero beats were classified, pick the latest in-bounds
+        // downbeat-aligned (or any) window near the end of the song.
+        for length in lengthsToTry {
+            var latestDownbeat: Int? = nil
+            var start = minStart
+            start += positiveMod(down - positiveMod(start, 4), 4)
+            while fits(start, length) {
+                latestDownbeat = start
+                start += 4
+            }
+            if let chosen = latestDownbeat {
+                let c = evaluate(start: chosen, length: length)
+                return LoopPick(
+                    startBeat: chosen,
+                    lengthBeats: length,
+                    meanTonality: c.meanTonality,
+                    meanMelodic: c.meanMelodic,
+                    clean: false,
+                    onPreferredPhrase: false,
+                    sparseFallback: true
+                )
+            }
+            if fits(minStart, length) {
+                let c = evaluate(start: minStart, length: length)
+                return LoopPick(
+                    startBeat: minStart,
+                    lengthBeats: length,
+                    meanTonality: c.meanTonality,
+                    meanMelodic: c.meanMelodic,
+                    clean: false,
+                    onPreferredPhrase: false,
+                    sparseFallback: true
+                )
+            }
+        }
+        return nil
     }
 
     /// Every rhythmic 4-bar and 2-bar segment, preferred phrase first, including

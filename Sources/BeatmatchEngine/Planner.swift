@@ -29,6 +29,7 @@ public enum TransitionPlanner {
             bars: outgoingBars,
             measurements: outgoingMeasurements,
             soundScores: outgoingSoundScores,
+            outgoingFrames: outgoingFrames,
             warnings: &warnings
         )
         guard let loop else {
@@ -36,7 +37,7 @@ public enum TransitionPlanner {
                 "No rhythmic segment found in the outgoing song. Set a loop start manually to override."
             )
         }
-        if !loop.onPreferredPhrase && parameters.loopStartBeat == nil {
+        if !loop.onPreferredPhrase && !loop.sparseFallback && parameters.loopStartBeat == nil {
             warnings.append("The loop is on a bar, but not on the phrase downbeat the grid preferred.")
         }
         let rampBeats = max(4, autoRampBars(parameters: parameters, periodA: outgoingGrid.period, periodB: incomingGrid.period) * 4)
@@ -205,12 +206,44 @@ public enum TransitionPlanner {
         bars: [BarPortrait],
         measurements: [BeatMeasurement] = [],
         soundScores: [Int: BeatSoundScore] = [:],
+        outgoingFrames: Int? = nil,
         warnings: inout [String]
     ) -> LoopPick? {
         if let start = parameters.loopStartBeat {
             let bars = parameters.loopBars ?? 2
             let length = max(1, bars) * 4
-            return LoopDetector.inspect(beats: beats, start: start, length: length)
+            if let exact = LoopDetector.inspect(
+                beats: beats,
+                start: start,
+                length: length,
+                grid: grid,
+                outgoingFrames: outgoingFrames
+            ) {
+                return exact
+            }
+            // Clamp out-of-bounds manual loop start into the valid song range so a manual
+            // override never forces a refusal.
+            if grid.sampleRate > 0, grid.period > 0 {
+                let minStart = max(0, Int(ceil(-grid.c0 / grid.period)))
+                let maxFrames = outgoingFrames ?? max(64, Math.iround(grid.time((beats.map(\.index).max() ?? 0) + 1) * grid.sampleRate))
+                for tryLength in [length, 8, 4] where tryLength >= 4 {
+                    let maxStart = Int(floor((Double(maxFrames) / grid.sampleRate - grid.c0) / grid.period)) - tryLength
+                    if maxStart >= minStart {
+                        let clamped = min(max(start, minStart), maxStart)
+                        if let fallback = LoopDetector.inspect(
+                            beats: beats,
+                            start: clamped,
+                            length: tryLength,
+                            grid: grid,
+                            outgoingFrames: outgoingFrames
+                        ) {
+                            warnings.append("Manual loop start was clamped to fit inside the outgoing song.")
+                            return fallback
+                        }
+                    }
+                }
+            }
+            return nil
         }
         let lengths: [Int]
         if let bars = parameters.loopBars {
@@ -259,7 +292,20 @@ public enum TransitionPlanner {
                 return pocket
             }
         }
-        return standard
+        if let standard {
+            return standard
+        }
+        if let sparse = LoopDetector.pickSparseFallback(
+            beats: beats,
+            grid: grid,
+            allowedLengths: lengths,
+            outgoingFrames: outgoingFrames,
+            soundScores: soundScores
+        ) {
+            warnings.append("Sparse or irregular beat grid in the outgoing song — using best-effort loop fallback. Check by ear or set a manual loop start.")
+            return sparse
+        }
+        return nil
     }
 
     private static func chooseSwap(

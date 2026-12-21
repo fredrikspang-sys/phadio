@@ -432,7 +432,7 @@ extension PlaylistModel {
             fileTime = min(max(0, playhead), durationA)
         }
         let grid = analysis.grid
-        let maxBeat = max(0, grid.indices.count - 1)
+        let maxBeat = max(grid.indices.max() ?? 0, max(0, grid.indices.count - 1))
         let rawBeat = Int(((fileTime - grid.c0) / max(grid.period, 0.001)).rounded())
         let beat = min(max(0, rawBeat), maxBeat)
         let key = pairKey(from, to)

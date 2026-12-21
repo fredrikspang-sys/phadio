@@ -477,7 +477,7 @@ struct TimelinePane: View {
     }
 
     private func sourceB(_ time: Double, timeline: TransitionTimeline?, grid: BeatGrid?, entry: Int) -> Double? {
-        guard let timeline, let grid else { return time }
+        guard let timeline, let grid else { return nil }
         guard time >= timeline.bEntry else { return nil }
         return grid.time(entry) + (time - timeline.bEntry)
     }
@@ -647,8 +647,10 @@ struct TimelinePane: View {
     private func heat(_ context: GraphicsContext, _ rect: CGRect, start: Double, span: Double, timeline: TransitionTimeline?, gridB: BeatGrid?, entry: Int) {
         let half = rect.height / 2
         paintBands(context, CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: half), bars: model.portraits[from.id]?.bars ?? [], start: start, span: span) { $0 }
-        paintBands(context, CGRect(x: rect.minX, y: rect.minY + half, width: rect.width, height: half), bars: model.portraits[to.id]?.bars ?? [], start: start, span: span) { bar in
-            mapped(bar, timeline: timeline, gridB: gridB, entry: entry)
+        if let timeline, let gridB {
+            paintBands(context, CGRect(x: rect.minX, y: rect.minY + half, width: rect.width, height: half), bars: model.portraits[to.id]?.bars ?? [], start: start, span: span) { bar in
+                mapped(bar, timeline: timeline, gridB: gridB, entry: entry)
+            }
         }
     }
 
@@ -671,15 +673,19 @@ struct TimelinePane: View {
 
     private func widthLane(_ context: GraphicsContext, _ rect: CGRect, start: Double, span: Double, timeline: TransitionTimeline?, gridB: BeatGrid?, entry: Int) {
         line(context, rect, bars: model.portraits[from.id]?.bars ?? [], start: start, span: span, value: \.width) { $0 }
-        line(context, rect, bars: model.portraits[to.id]?.bars ?? [], start: start, span: span, value: \.width) { bar in
-            mapped(bar, timeline: timeline, gridB: gridB, entry: entry)
+        if let timeline, let gridB {
+            line(context, rect, bars: model.portraits[to.id]?.bars ?? [], start: start, span: span, value: \.width) { bar in
+                mapped(bar, timeline: timeline, gridB: gridB, entry: entry)
+            }
         }
     }
 
     private func vocalLane(_ context: GraphicsContext, _ rect: CGRect, start: Double, span: Double, timeline: TransitionTimeline?, gridB: BeatGrid?, entry: Int) {
         line(context, rect, bars: model.portraits[from.id]?.bars ?? [], start: start, span: span, value: \.vocal) { $0 }
-        line(context, rect, bars: model.portraits[to.id]?.bars ?? [], start: start, span: span, value: \.vocal) { bar in
-            mapped(bar, timeline: timeline, gridB: gridB, entry: entry)
+        if let timeline, let gridB {
+            line(context, rect, bars: model.portraits[to.id]?.bars ?? [], start: start, span: span, value: \.vocal) { bar in
+                mapped(bar, timeline: timeline, gridB: gridB, entry: entry)
+            }
         }
     }
 
@@ -695,8 +701,10 @@ struct TimelinePane: View {
         value: @escaping (BarPortrait) -> Double
     ) {
         trace(context, rect, bars: model.portraits[from.id]?.bars ?? [], start: start, span: span, color: color, value: value) { $0 }
-        trace(context, rect, bars: model.portraits[to.id]?.bars ?? [], start: start, span: span, color: color, value: value) { bar in
-            mapped(bar, timeline: timeline, gridB: gridB, entry: entry)
+        if let timeline, let gridB {
+            trace(context, rect, bars: model.portraits[to.id]?.bars ?? [], start: start, span: span, color: color, value: value) { bar in
+                mapped(bar, timeline: timeline, gridB: gridB, entry: entry)
+            }
         }
     }
 
