@@ -1,6 +1,7 @@
 #if os(macOS)
 import Accelerate
 import AVFoundation
+import Darwin
 import Combine
 import Foundation
 import BeatmatchEngine
@@ -54,11 +55,12 @@ final class FullSetPlayer: ObservableObject {
     private let playerNode = AVAudioPlayerNode()
     private var engineConfiguredRate: Double = 0
 
-    // Featherweight metering fed directly from scheduled in-memory buffers at playerNode's exact sample clock
-    let meterRing = AudioMeterRingBuffer()
+    // Featherweight metering read directly from scheduled in-memory buffers at the exact audible sample clock
     private let meterEngine = AudioMeterEngine(sampleRate: 48_000)
+    /// Non-published live meter snapshot read by the isolated display-synced 60 fps VisualizerRackView.
+    private(set) var lastMeterSnapshot: AudioMeterSnapshot = .silent
 
-    // Published state for UI
+    // Published state for UI (low-frequency only — never mutated at 60 fps)
     @Published var schedule: SetSchedule = .empty
     @Published var songTitles: [String] = []
     @Published var isPlaying: Bool = false
@@ -69,7 +71,7 @@ final class FullSetPlayer: ObservableObject {
     @Published var currentSongIndex: Int = 0
     @Published var nextTransitionState: NextTransitionState = .idle
     @Published var errorMessage: String = ""
-    @Published var meterSnapshot: AudioMeterSnapshot = .silent
+    @Published var isMeterActive: Bool = false
     @Published var layoutMode: SetPlayerLayoutMode = .vuScope
 
     // Chunked in-memory scheduling state (4 s chunks, >= 12 s queued ahead on playerNode)
@@ -78,7 +80,8 @@ final class FullSetPlayer: ObservableObject {
     private var playbackGeneration: Int = 0
     private var scheduledItems: [ScheduledItem] = []
     private var nextNodeFrame: Int64 = 0
-    private var lastMeteredNodeFrame: Int64 = 0
+    private var lastKnownNodeFrame: Int64 = 0
+    private var cachedOutputLatency: Double = 0
     private var nextScheduleSegIndex: Int = 0
     private var nextScheduleLocalFrame: Int = 0
     private var activePrerenderSegIndex: Int? = nil
@@ -89,10 +92,11 @@ final class FullSetPlayer: ObservableObject {
     private var transitionCache: [CachedTransition] = []
     private let maxCachedTransitions = 4
 
-    // 30 fps UI timer (runs ONLY while window is open AND playing or decaying to rest)
+    // Low-rate (5 Hz) housekeeping timer for playhead timecode, segment tracking & idle cutoff.
+    // Visualizers run independently on display-synced TimelineView(.animation) at 60 fps.
     private var windowIsOpen = false
     private var uiTimer: Timer? = nil
-    private var lastTickTimestamp: CFTimeInterval = 0
+    private var lastMeterTimestamp: CFTimeInterval = 0
 
     // Snapshot of songs & plans for the current schedule
     private var songsSnapshot: [SongItem] = []
@@ -251,7 +255,7 @@ final class FullSetPlayer: ObservableObject {
         playerNode.stop()
         scheduledItems.removeAll()
         nextNodeFrame = 0
-        lastMeteredNodeFrame = 0
+        lastKnownNodeFrame = 0
         nextScheduleSegIndex = 0
         nextScheduleLocalFrame = 0
 
@@ -259,13 +263,13 @@ final class FullSetPlayer: ObservableObject {
         isPaused = false
         isLoadingTransition = false
         nextTransitionState = .idle
-        meterRing.reset()
 
-        if windowIsOpen && !meterSnapshot.isAtRest {
+        if windowIsOpen && !lastMeterSnapshot.isAtRest {
             startTimerIfNeeded()
         } else {
             meterEngine.reset()
-            meterSnapshot = .silent
+            lastMeterSnapshot = .silent
+            isMeterActive = false
             stopTimer()
         }
     }
@@ -360,8 +364,7 @@ final class FullSetPlayer: ObservableObject {
         playerNode.stop()
         scheduledItems.removeAll()
         nextNodeFrame = 0
-        lastMeteredNodeFrame = 0
-        meterRing.reset()
+        lastKnownNodeFrame = 0
 
         let clampedSec = max(0, min(seconds, max(0, schedule.totalDuration - 0.05)))
         let targetFrame = Int(clampedSec * schedule.sampleRate)
@@ -458,6 +461,7 @@ final class FullSetPlayer: ObservableObject {
         if !engine.isRunning {
             try engine.start()
         }
+        cachedOutputLatency = max(0.0, min(0.35, engine.outputNode.presentationLatency))
     }
 
     /// Schedules one in-memory chunk of a song body directly from SongAudio (no disk I/O, no resampling).
@@ -606,8 +610,8 @@ final class FullSetPlayer: ObservableObject {
     ) {
         guard playbackGeneration == generation else { return }
 
-        // Keep one finished tail chunk (at least 4096 frames behind nodeEndFrame) so tickUI can read across boundaries.
-        let keepAfter = nodeEndFrame - Int64(AudioMeterRingBuffer.capacity)
+        // Keep ~0.5 s of finished tail behind nodeEndFrame so latency-compensated scope reads never miss across boundaries.
+        let keepAfter = nodeEndFrame - Int64(max(8192, Int(schedule.sampleRate * 0.5)))
         if scheduledItems.count > 2 {
             scheduledItems.removeAll { item in
                 let end = item.nodeStartFrame + Int64(item.frameCount)
@@ -701,7 +705,7 @@ final class FullSetPlayer: ObservableObject {
             if let entry {
                 self.schedule.applyRenderedSpan(entry.span, transitionSegmentIndex: segmentIndex)
                 self.nextTransitionState = .ready(from: fromIndex, to: toIndex)
-                let curNodeFrame = self.currentPlayerNodeFrame() ?? self.lastMeteredNodeFrame
+                let curNodeFrame = self.currentAudibleNodeFrame() ?? self.lastKnownNodeFrame
                 self.ensureAheadScheduled(currentNodeFrame: curNodeFrame, generation: generation)
             }
         }
@@ -869,14 +873,18 @@ final class FullSetPlayer: ObservableObject {
         return dst
     }
 
-    // MARK: - 30 fps Timer, Playhead Sync & Sample-Clock Metering
+    // MARK: - 5 Hz Housekeeping Timer & Display-Synced 60 fps Sample-Clock Metering
 
     private func startTimerIfNeeded() {
-        guard windowIsOpen, uiTimer == nil else { return }
-        lastTickTimestamp = CFAbsoluteTimeGetCurrent()
-        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        guard windowIsOpen else { return }
+        if !isMeterActive {
+            lastMeterTimestamp = CFAbsoluteTimeGetCurrent()
+            isMeterActive = true
+        }
+        guard uiTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.tickUI()
+                self?.tickHousekeeping()
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -886,87 +894,157 @@ final class FullSetPlayer: ObservableObject {
     private func stopTimer() {
         uiTimer?.invalidate()
         uiTimer = nil
+        if isMeterActive {
+            isMeterActive = false
+        }
     }
 
-    private func currentPlayerNodeFrame() -> Int64? {
+    /// Computes the continuous audible sample frame on playerNode by interpolating
+    /// between CoreAudio render quanta with Mach host time and compensating for
+    /// hardware/driver output presentation latency.
+    private func currentAudibleNodeFrame() -> Int64? {
         guard let nodeTime = playerNode.lastRenderTime,
               let playerTime = playerNode.playerTime(forNodeTime: nodeTime),
               playerTime.sampleTime >= 0
         else { return nil }
-        return playerTime.sampleTime
+
+        let sr = playerTime.sampleRate > 0 ? playerTime.sampleRate : schedule.sampleRate
+        var frame = playerTime.sampleTime
+
+        if nodeTime.isHostTimeValid {
+            let nowSec = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+            let renderSec = AVAudioTime.seconds(forHostTime: nodeTime.hostTime)
+            let deltaSec = max(-0.08, min(0.08, nowSec - renderSec))
+            frame += Int64((deltaSec * sr).rounded())
+        }
+
+        frame -= Int64((cachedOutputLatency * sr).rounded())
+        return max(0, frame)
     }
 
-    /// Feeds the meter ring directly from scheduled in-memory buffers up to nodeFrame.
-    /// Zero audio-thread work and zero AVAudioNode.installTap overhead.
-    private func feedMeterRing(upToNodeFrame nodeFrame: Int64) {
-        let cap = Int64(AudioMeterRingBuffer.capacity)
-        let startNode = max(lastMeteredNodeFrame, nodeFrame - cap)
-        guard nodeFrame > startNode else { return }
+    /// Copies exactly count stereo frames ending at endFrame directly from scheduled
+    /// in-memory PCM buffers into caller-owned scratch pointers (zero extra ring buffering).
+    private func readScheduledWindow(
+        endingAtNodeFrame endFrame: Int64,
+        intoLeft dstL: UnsafeMutablePointer<Float>,
+        intoRight dstR: UnsafeMutablePointer<Float>,
+        count: Int
+    ) -> Int {
+        guard count > 0, endFrame > 0 else { return 0 }
+        let winStart = endFrame - Int64(count)
+        let validStart = max(Int64(0), winStart)
+        let leadingZeros = Int(validStart - winStart)
 
-        var cursor = startNode
+        if leadingZeros > 0 {
+            dstL.update(repeating: 0, count: leadingZeros)
+            dstR.update(repeating: 0, count: leadingZeros)
+        }
+
+        var cursor = validStart
+        var dstPos = leadingZeros
+
         for item in scheduledItems {
             let itemStart = item.nodeStartFrame
             let itemEnd = itemStart + Int64(item.frameCount)
             if itemEnd <= cursor { continue }
-            if itemStart >= nodeFrame { break }
+            if itemStart >= endFrame { break }
+
+            // Zero-fill any tiny gap before this item
+            if itemStart > cursor {
+                let gap = Int(min(itemStart, endFrame) - cursor)
+                if gap > 0 {
+                    dstL.advanced(by: dstPos).update(repeating: 0, count: gap)
+                    dstR.advanced(by: dstPos).update(repeating: 0, count: gap)
+                    dstPos += gap
+                    cursor += Int64(gap)
+                }
+            }
 
             let segStart = max(cursor, itemStart)
-            let segEnd = min(nodeFrame, itemEnd)
-            let count = Int(segEnd - segStart)
-            let offset = Int(segStart - itemStart)
-            if count > 0, let channels = item.buffer.floatChannelData {
-                meterRing.write(
-                    left: channels[0].advanced(by: offset),
-                    right: channels[1].advanced(by: offset),
-                    count: count
-                )
+            let segEnd = min(endFrame, itemEnd)
+            let n = Int(segEnd - segStart)
+            let srcOffset = Int(segStart - itemStart)
+            if n > 0, let channels = item.buffer.floatChannelData {
+                dstL.advanced(by: dstPos).update(from: channels[0].advanced(by: srcOffset), count: n)
+                dstR.advanced(by: dstPos).update(from: channels[1].advanced(by: srcOffset), count: n)
+                dstPos += n
+                cursor = segEnd
             }
-            cursor = segEnd
-            if cursor >= nodeFrame { break }
+            if cursor >= endFrame { break }
         }
-        lastMeteredNodeFrame = nodeFrame
+
+        if dstPos < count {
+            let rem = count - dstPos
+            dstL.advanced(by: dstPos).update(repeating: 0, count: rem)
+            dstR.advanced(by: dstPos).update(repeating: 0, count: rem)
+        }
+        return count
     }
 
-    private func tickUI() {
+    /// Called on every display vsync frame by the isolated VisualizerRackView's TimelineView.
+    /// Does NOT publish any @Published state, so the rest of the window never re-layouts at 60 fps.
+    func sampleLiveMeters() -> AudioMeterSnapshot {
+        let now = CFAbsoluteTimeGetCurrent()
+        let dt = Float(max(0.004, min(0.1, now - lastMeterTimestamp)))
+        lastMeterTimestamp = now
+
+        let activelyPlaying = isPlaying && !isPaused && !isLoadingTransition
+        if activelyPlaying {
+            guard let nodeFrame = currentAudibleNodeFrame() else {
+                return lastMeterSnapshot
+            }
+            lastKnownNodeFrame = nodeFrame
+            let snap = meterEngine.processDirect(dt: dt, isPlaying: true) { dstL, dstR, count in
+                self.readScheduledWindow(endingAtNodeFrame: nodeFrame, intoLeft: dstL, intoRight: dstR, count: count)
+            }
+            lastMeterSnapshot = snap
+            return snap
+        } else {
+            let snap = meterEngine.processDirect(dt: dt, isPlaying: false) { _, _, _ in 0 }
+            lastMeterSnapshot = snap
+            return snap
+        }
+    }
+
+    /// Low-rate (5 Hz) housekeeping for timecode, track/segment labels, queue top-up & idle cutoff.
+    private func tickHousekeeping() {
         guard windowIsOpen else {
             stopTimer()
             return
         }
-        let now = CFAbsoluteTimeGetCurrent()
-        let dt = Float(max(0.004, min(0.1, now - lastTickTimestamp)))
-        lastTickTimestamp = now
 
         let activelyPlaying = isPlaying && !isPaused && !isLoadingTransition
 
-        // 1. Update global playhead & feed meters from AVAudioPlayerNode sample clock
-        if activelyPlaying, let nodeFrame = currentPlayerNodeFrame() {
-            feedMeterRing(upToNodeFrame: nodeFrame)
+        if activelyPlaying {
+            if engine.isRunning {
+                cachedOutputLatency = max(0.0, min(0.35, engine.outputNode.presentationLatency))
+            }
+            if let nodeFrame = currentAudibleNodeFrame() {
+                lastKnownNodeFrame = nodeFrame
 
-            if let item = scheduledItems.last(where: { nodeFrame >= $0.nodeStartFrame }) {
-                let offset = min(Int64(item.frameCount), max(0, nodeFrame - item.nodeStartFrame))
-                let globalFrame = item.globalStartFrame + Int(offset)
-                let newTime = Double(globalFrame) / max(1, schedule.sampleRate)
-                currentGlobalTime = min(schedule.totalDuration, max(0, newTime))
-                if item.segmentIndex != currentSegmentIndex {
-                    currentSegmentIndex = item.segmentIndex
-                    updateIndicesForCurrentTime()
-                    triggerNextTransitionPrerenderIfNeeded(generation: playbackGeneration)
+                if let item = scheduledItems.last(where: { nodeFrame >= $0.nodeStartFrame }) {
+                    let offset = min(Int64(item.frameCount), max(0, nodeFrame - item.nodeStartFrame))
+                    let globalFrame = item.globalStartFrame + Int(offset)
+                    let newTime = Double(globalFrame) / max(1, schedule.sampleRate)
+                    let clampedTime = min(schedule.totalDuration, max(0, newTime))
+                    if abs(clampedTime - currentGlobalTime) >= 0.05 {
+                        currentGlobalTime = clampedTime
+                    }
+                    if item.segmentIndex != currentSegmentIndex {
+                        currentSegmentIndex = item.segmentIndex
+                        updateIndicesForCurrentTime()
+                        triggerNextTransitionPrerenderIfNeeded(generation: playbackGeneration)
+                    }
+                }
+
+                // Belt-and-suspenders queue top-up
+                let minAheadFrames = Int64(schedule.sampleRate * minQueuedAheadSeconds)
+                if nextNodeFrame - nodeFrame < minAheadFrames {
+                    ensureAheadScheduled(currentNodeFrame: nodeFrame, generation: playbackGeneration)
                 }
             }
-
-            // Belt-and-suspenders queue top-up
-            let minAheadFrames = Int64(schedule.sampleRate * minQueuedAheadSeconds)
-            if nextNodeFrame - nodeFrame < minAheadFrames {
-                ensureAheadScheduled(currentNodeFrame: nodeFrame, generation: playbackGeneration)
-            }
-        }
-
-        // 2. Run featherweight vDSP metering
-        let snap = meterEngine.process(from: meterRing, dt: dt, isPlaying: activelyPlaying)
-        meterSnapshot = snap
-
-        // 3. Stop timer completely once paused/stopped and meters have settled (0% CPU at rest)
-        if !activelyPlaying && snap.isAtRest {
+        } else if lastMeterSnapshot.isAtRest {
+            // Meters finished decaying to rest — pause TimelineView & stop timer completely (0% CPU at rest).
             stopTimer()
         }
     }

@@ -288,46 +288,16 @@ private struct FullSetPlayerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Visualizer Rack
+    // MARK: - Visualizer Rack (isolated display-synced 60 fps canvas subtree)
 
-    @ViewBuilder
     private var visualizerRack: some View {
-        let snap = player.meterSnapshot
-        switch player.layoutMode {
-        case .vuScope:
-            VStack(spacing: 10) {
-                AnalogVUMeterRack(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
-                    .frame(minHeight: 195, maxHeight: 250)
-                OscilloscopeCard(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        case .spectrumPhase:
-            HStack(spacing: 10) {
-                SpectrumAnalyzerCard(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                GoniometerCard(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
-                    .frame(width: 280)
-                    .frame(maxHeight: .infinity)
-            }
-        case .fullRack:
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    AnalogVUMeterRack(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    GoniometerCard(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
-                        .frame(width: 240)
-                        .frame(maxHeight: .infinity)
-                }
-                .frame(maxHeight: .infinity)
-                HStack(spacing: 10) {
-                    OscilloscopeCard(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    SpectrumAnalyzerCard(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(maxHeight: .infinity)
-            }
-        }
+        VisualizerRackView(
+            player: player,
+            layoutMode: player.layoutMode,
+            isMeterActive: player.isMeterActive,
+            cardBg: cardBg,
+            cardBorder: cardBorder
+        )
     }
 
     // MARK: - Full-Set Timeline Scrubber
@@ -481,6 +451,63 @@ private struct FullSetPlayerView: View {
         let m = total / 60
         let s = total % 60
         return String(format: "%d:%02d", m, s)
+    }
+}
+
+// MARK: - Isolated Display-Synced Visualizer Rack (60 fps TimelineView, 0% CPU when paused)
+
+@MainActor
+private struct VisualizerRackView: View {
+    let player: FullSetPlayer
+    let layoutMode: SetPlayerLayoutMode
+    let isMeterActive: Bool
+    let cardBg: Color
+    let cardBorder: Color
+
+    var body: some View {
+        TimelineView(.animation(paused: !isMeterActive)) { _ in
+            let snap = isMeterActive ? player.sampleLiveMeters() : player.lastMeterSnapshot
+            rackContent(for: snap)
+        }
+    }
+
+    @ViewBuilder
+    private func rackContent(for snap: AudioMeterSnapshot) -> some View {
+        switch layoutMode {
+        case .vuScope:
+            VStack(spacing: 10) {
+                AnalogVUMeterRack(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
+                    .frame(minHeight: 195, maxHeight: 250)
+                OscilloscopeCard(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        case .spectrumPhase:
+            HStack(spacing: 10) {
+                SpectrumAnalyzerCard(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                GoniometerCard(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
+                    .frame(width: 280)
+                    .frame(maxHeight: .infinity)
+            }
+        case .fullRack:
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    AnalogVUMeterRack(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    GoniometerCard(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
+                        .frame(width: 240)
+                        .frame(maxHeight: .infinity)
+                }
+                .frame(maxHeight: .infinity)
+                HStack(spacing: 10) {
+                    OscilloscopeCard(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    SpectrumAnalyzerCard(snapshot: snap, cardBg: cardBg, cardBorder: cardBorder)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(maxHeight: .infinity)
+            }
+        }
     }
 }
 
@@ -824,7 +851,6 @@ private struct OscilloscopeCard: View {
                     style: StrokeStyle(lineWidth: 1.5, lineJoin: .round)
                 )
             }
-            .drawingGroup()
         }
         .padding(10)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 10))
@@ -1011,7 +1037,6 @@ private struct GoniometerCard: View {
                     style: StrokeStyle(lineWidth: 1.25, lineJoin: .round)
                 )
             }
-            .drawingGroup()
         }
         .padding(10)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 10))

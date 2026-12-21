@@ -3,11 +3,10 @@ import Accelerate
 import Foundation
 import os
 
-/// Fixed-size, pre-allocated stereo ring buffer fed by an AVAudioEngine tap.
+/// Fixed-size, pre-allocated stereo ring buffer (kept for optional audio-tap callers).
 ///
 /// Audio thread writes use os_unfair_lock_trylock — strictly wait-free, zero allocations,
-/// and zero DSP on the audio thread. UI thread copies out the latest 1024 stereo frames
-/// (~8 KB memcpy, < 1 us) at 30 fps and runs all vDSP math outside the lock.
+/// and zero DSP on the audio thread.
 final class AudioMeterRingBuffer: @unchecked Sendable {
     static let capacity = 4096
     private static let mask = capacity - 1
@@ -30,7 +29,6 @@ final class AudioMeterRingBuffer: @unchecked Sendable {
         rightBuf.deallocate()
     }
 
-    /// Called on the real-time audio tap thread. Wait-free, zero allocations.
     @inline(__always)
     func write(left: UnsafePointer<Float>, right: UnsafePointer<Float>, count: Int) {
         guard count > 0 else { return }
@@ -59,8 +57,6 @@ final class AudioMeterRingBuffer: @unchecked Sendable {
         os_unfair_lock_unlock(&lock)
     }
 
-    /// Copies the latest count stereo frames (up to capacity) into caller-owned buffers.
-    /// Returns the number of valid frames copied (0 if nothing has been written yet).
     func readLatest(intoLeft dstL: UnsafeMutablePointer<Float>, intoRight dstR: UnsafeMutablePointer<Float>, count: Int) -> Int {
         let n = min(count, Self.capacity)
         guard n > 0 else { return 0 }
@@ -100,7 +96,7 @@ final class AudioMeterRingBuffer: @unchecked Sendable {
 
 struct AudioMeterSnapshot: Sendable {
     static let bandCount = 32
-    static let scopeCount = 256
+    static let scopeCount = 512
     static let goniometerCount = 256
 
     /// Reference level: 0 VU = -14 dBFS (ideal for mastered music).
@@ -161,11 +157,15 @@ struct AudioMeterSnapshot: Sendable {
 }
 
 /// Featherweight vDSP metering engine.
-/// Pre-allocates all FFT & scratch buffers once; zero allocations per 30 fps frame.
+/// Pre-allocates all FFT & scratch buffers once; designed for display-synced 60 fps updates (<0.1 ms/frame).
 final class AudioMeterEngine {
     static let fftSize = 1024
     static let fftLog2n: vDSP_Length = 10
     static let halfFFT = fftSize / 2
+    /// Oscilloscope displays 1024 samples (~21.3 ms at 48 kHz) mapped to 512 crisp points.
+    static let scopeWindowSamples = 1024
+    /// Total read window: 1024 samples of trigger search headroom + 1024-sample displayed window.
+    static let analysisWindowSize = 2048
     static let bandCount = AudioMeterSnapshot.bandCount
     static let scopeCount = AudioMeterSnapshot.scopeCount
     static let goniometerCount = AudioMeterSnapshot.goniometerCount
@@ -208,28 +208,29 @@ final class AudioMeterEngine {
 
     init(sampleRate: Double = 48_000) {
         self.sampleRate = max(8_000, sampleRate)
-        let n = Self.fftSize
+        let winN = Self.analysisWindowSize
+        let fftN = Self.fftSize
         let half = Self.halfFFT
 
-        bufL = .allocate(capacity: n)
-        bufR = .allocate(capacity: n)
-        monoBuf = .allocate(capacity: n)
-        windowedBuf = .allocate(capacity: n)
-        hannWindow = .allocate(capacity: n)
+        bufL = .allocate(capacity: winN)
+        bufR = .allocate(capacity: winN)
+        monoBuf = .allocate(capacity: winN)
+        windowedBuf = .allocate(capacity: fftN)
+        hannWindow = .allocate(capacity: fftN)
         splitReal = .allocate(capacity: half)
         splitImag = .allocate(capacity: half)
         magnitudes = .allocate(capacity: half)
 
-        bufL.initialize(repeating: 0, count: n)
-        bufR.initialize(repeating: 0, count: n)
-        monoBuf.initialize(repeating: 0, count: n)
-        windowedBuf.initialize(repeating: 0, count: n)
-        hannWindow.initialize(repeating: 0, count: n)
+        bufL.initialize(repeating: 0, count: winN)
+        bufR.initialize(repeating: 0, count: winN)
+        monoBuf.initialize(repeating: 0, count: winN)
+        windowedBuf.initialize(repeating: 0, count: fftN)
+        hannWindow.initialize(repeating: 0, count: fftN)
         splitReal.initialize(repeating: 0, count: half)
         splitImag.initialize(repeating: 0, count: half)
         magnitudes.initialize(repeating: 0, count: half)
 
-        vDSP_hann_window(hannWindow, vDSP_Length(n), Int32(vDSP_HANN_NORM))
+        vDSP_hann_window(hannWindow, vDSP_Length(fftN), Int32(vDSP_HANN_NORM))
         fftSetup = vDSP_create_fftsetup(Self.fftLog2n, FFTRadix(kFFTRadix2))
 
         spectrumSmooth = [Float](repeating: 0, count: Self.bandCount)
@@ -305,48 +306,66 @@ final class AudioMeterEngine {
         }
     }
 
+    /// Direct zero-copy metering entry point: caller fills pre-allocated scratch buffers
+    /// directly from in-memory scheduled PCM buffers at the exact audible sample clock.
+    func processDirect(
+        dt: Float,
+        isPlaying: Bool,
+        fill: (_ dstL: UnsafeMutablePointer<Float>, _ dstR: UnsafeMutablePointer<Float>, _ count: Int) -> Int
+    ) -> AudioMeterSnapshot {
+        if !isPlaying {
+            return decayTowardsRest(dt: dt)
+        }
+        let n = fill(bufL, bufR, Self.analysisWindowSize)
+        if n < 64 {
+            return decayTowardsRest(dt: dt)
+        }
+        return processBlock(left: bufL, right: bufR, count: n, dt: dt)
+    }
+
     func process(from ring: AudioMeterRingBuffer, dt: Float, isPlaying: Bool) -> AudioMeterSnapshot {
         if !isPlaying {
             return decayTowardsRest(dt: dt)
         }
-        let n = ring.readLatest(intoLeft: bufL, intoRight: bufR, count: Self.fftSize)
+        let n = ring.readLatest(intoLeft: bufL, intoRight: bufR, count: Self.analysisWindowSize)
         if n < 64 {
             return decayTowardsRest(dt: dt)
         }
-        if n < Self.fftSize {
-            bufL.advanced(by: n).update(repeating: 0, count: Self.fftSize - n)
-            bufR.advanced(by: n).update(repeating: 0, count: Self.fftSize - n)
-        }
-        return processBlock(left: bufL, right: bufR, count: Self.fftSize, dt: dt)
+        return processBlock(left: bufL, right: bufR, count: n, dt: dt)
     }
 
-    /// Runs all vDSP metering on a 1024-frame stereo block. Exposed for direct headless testing.
+    /// Runs all vDSP metering on a stereo block (ideally 2048 frames: newest 1024 for FFT/VU/Phase/Gonio,
+    /// full 2048 for hysteresis-triggered 1024-sample oscilloscope). Exposed for direct headless testing.
     func processBlock(
         left: UnsafePointer<Float>,
         right: UnsafePointer<Float>,
         count: Int,
         dt: Float
     ) -> AudioMeterSnapshot {
-        let n = min(count, Self.fftSize)
+        let totalN = min(count, Self.analysisWindowSize)
+        let meterN = min(totalN, Self.fftSize)
+        let meterOffset = totalN - meterN
+        let mLeft = left.advanced(by: meterOffset)
+        let mRight = right.advanced(by: meterOffset)
         let clampedDT = max(0.004, min(0.1, dt))
-        let vLen = vDSP_Length(n)
+        let vLen = vDSP_Length(meterN)
 
-        // 1. RMS & Peak (vDSP)
+        // 1. RMS & Peak (vDSP) on newest 1024 frames
         var rmsL: Float = 0
         var rmsR: Float = 0
         var peakL: Float = 0
         var peakR: Float = 0
-        vDSP_rmsqv(left, 1, &rmsL, vLen)
-        vDSP_rmsqv(right, 1, &rmsR, vLen)
-        vDSP_maxmgv(left, 1, &peakL, vLen)
-        vDSP_maxmgv(right, 1, &peakR, vLen)
+        vDSP_rmsqv(mLeft, 1, &rmsL, vLen)
+        vDSP_rmsqv(mRight, 1, &rmsR, vLen)
+        vDSP_maxmgv(mLeft, 1, &peakL, vLen)
+        vDSP_maxmgv(mRight, 1, &peakR, vLen)
 
         let rmsLDB = linearToDB(rmsL)
         let rmsRDB = linearToDB(rmsR)
         let peakLDB = linearToDB(peakL)
         let peakRDB = linearToDB(peakR)
 
-        // 2. Analog VU ballistics (~300 ms integration time constant)
+        // 2. Analog VU ballistics (~300 ms integration time constant, frame-rate independent)
         let vuAlpha = 1.0 - exp(-clampedDT / 0.12)
         vuLinearL += (rmsL - vuLinearL) * vuAlpha
         vuLinearR += (rmsR - vuLinearR) * vuAlpha
@@ -356,7 +375,7 @@ final class AudioMeterEngine {
         let vuLNorm = vuDBToNormalized(vuLDB)
         let vuRNorm = vuDBToNormalized(vuRDB)
 
-        // 3. Peak hold & red Peak LED (1.5 s hold)
+        // 3. Peak hold & red Peak LED (1.5 s hold, true digital clip warning >= -0.5 dBFS)
         if peakLDB >= peakHoldL {
             peakHoldL = peakLDB
             peakHoldTimerL = 1.5
@@ -396,21 +415,21 @@ final class AudioMeterEngine {
         var dotLR: Float = 0
         var dotLL: Float = 0
         var dotRR: Float = 0
-        vDSP_dotpr(left, 1, right, 1, &dotLR, vLen)
-        vDSP_dotpr(left, 1, left, 1, &dotLL, vLen)
-        vDSP_dotpr(right, 1, right, 1, &dotRR, vLen)
+        vDSP_dotpr(mLeft, 1, mRight, 1, &dotLR, vLen)
+        vDSP_dotpr(mLeft, 1, mLeft, 1, &dotLL, vLen)
+        vDSP_dotpr(mRight, 1, mRight, 1, &dotRR, vLen)
         let denom = sqrtf(dotLL * dotRR)
         let instPhase: Float = denom > 1e-9 ? max(-1, min(1, dotLR / denom)) : 0
         let phaseAlpha = 1.0 - exp(-clampedDT / 0.10)
         smoothedPhase += (instPhase - smoothedPhase) * phaseAlpha
 
-        // 6. Mono sum = 0.5 * (L + R) for FFT & scope trigger
+        // 6. Mono sum = 0.5 * (L + R) across full analysis window for FFT & scope trigger
         var halfScale: Float = 0.5
-        vDSP_vasm(left, 1, right, 1, &halfScale, monoBuf, 1, vLen)
+        vDSP_vasm(left, 1, right, 1, &halfScale, monoBuf, 1, vDSP_Length(totalN))
 
-        // 7. 1024-pt real vDSP FFT -> 32 log-spaced bands
-        if let setup = fftSetup, n == Self.fftSize {
-            vDSP_vmul(monoBuf, 1, hannWindow, 1, windowedBuf, 1, vDSP_Length(Self.fftSize))
+        // 7. 1024-pt real vDSP FFT -> 32 log-spaced bands (newest 1024 samples)
+        if let setup = fftSetup, meterN == Self.fftSize {
+            vDSP_vmul(monoBuf.advanced(by: meterOffset), 1, hannWindow, 1, windowedBuf, 1, vDSP_Length(Self.fftSize))
             windowedBuf.withMemoryRebound(to: DSPComplex.self, capacity: Self.halfFFT) { complexPtr in
                 var split = DSPSplitComplex(realp: splitReal, imagp: splitImag)
                 vDSP_ctoz(complexPtr, 2, &split, 1, vDSP_Length(Self.halfFFT))
@@ -419,7 +438,7 @@ final class AudioMeterEngine {
             }
 
             let invScale: Float = 2.0 / Float(Self.fftSize)
-            let riseAlpha: Float = 0.55
+            let riseAlpha: Float = 1.0 - exp(-clampedDT / 0.042)
             let fallAlpha: Float = 1.0 - exp(-clampedDT / 0.14)
 
             for b in 0..<Self.bandCount {
@@ -451,44 +470,62 @@ final class AudioMeterEngine {
             }
         }
 
-        // 8. Triggered 256-pt stereo oscilloscope (rising zero-crossing on mono sum)
-        let scopeN = Self.scopeCount
-        var triggerIdx = 0
-        let searchEnd = max(1, n - scopeN - 1)
-        var bestSlope: Float = -1
-        for i in 1..<searchEnd {
-            let prev = monoBuf[i - 1]
-            let curr = monoBuf[i]
-            if prev <= 0 && curr > 0 {
-                let slope = curr - prev
-                if slope > bestSlope {
-                    bestSlope = slope
-                    triggerIdx = i
-                    if slope > 0.02 { break }
+        // 8. Hysteresis-armed rising-edge triggered stereo oscilloscope:
+        //    1024-sample window (~21.3 ms at 48 kHz) mapped to 512 sub-sample interpolated points.
+        //    Selects the MOST RECENT clean armed rising zero-crossing so the trace stays
+        //    locked, jitter-free, and right on top of the live audible beat.
+        let scopeWindow = min(Self.scopeWindowSamples, totalN)
+        let maxTrigger = max(0, totalN - scopeWindow)
+        var peakMono: Float = 0
+        vDSP_maxmgv(monoBuf, 1, &peakMono, vDSP_Length(totalN))
+        let hyst = max(0.015, peakMono * 0.12)
+
+        var armed = false
+        var foundTrigger = false
+        var latestTriggerPos: Float = Float(maxTrigger)
+
+        if maxTrigger >= 1 {
+            if monoBuf[0] <= -hyst { armed = true }
+            for i in 1...maxTrigger {
+                let prev = monoBuf[i - 1]
+                let curr = monoBuf[i]
+                if prev <= -hyst {
+                    armed = true
+                }
+                if armed && prev <= 0 && curr > 0 {
+                    let slope = curr - prev
+                    let frac: Float = slope > 1e-6 ? max(0, min(1, -prev / slope)) : 0
+                    latestTriggerPos = Float(i - 1) + frac
+                    foundTrigger = true
+                    armed = false
                 }
             }
         }
-        let maxStart = max(0, n - scopeN)
-        let start = min(triggerIdx, maxStart)
+
+        let startPos = foundTrigger ? latestTriggerPos : Float(maxTrigger)
+        let scopeN = Self.scopeCount
+        let step = scopeWindow > 1 ? Float(scopeWindow - 1) / Float(scopeN - 1) : 0
+        let lastIdx = totalN - 1
         for i in 0..<scopeN {
-            let idx = start + i
-            if idx < n {
-                scopeL[i] = max(-1, min(1, left[idx]))
-                scopeR[i] = max(-1, min(1, right[idx]))
-            } else {
-                scopeL[i] = 0
-                scopeR[i] = 0
-            }
+            let pos = startPos + Float(i) * step
+            let idx0 = min(lastIdx, max(0, Int(pos)))
+            let idx1 = min(lastIdx, idx0 + 1)
+            let f = pos - Float(idx0)
+            let l = left[idx0] + (left[idx1] - left[idx0]) * f
+            let r = right[idx0] + (right[idx1] - right[idx0]) * f
+            scopeL[i] = max(-1, min(1, l))
+            scopeR[i] = max(-1, min(1, r))
         }
 
-        // 9. 256-pt stereo Lissajous goniometer (45 deg rotated: X = (L - R)/sqrt(2), Y = (L + R)/sqrt(2))
+        // 9. 256-pt stereo Lissajous goniometer on newest 1024 samples
+        //    (45 deg rotated: X = (L - R)/sqrt(2), Y = (L + R)/sqrt(2))
         let gonioN = Self.goniometerCount
-        let strideStep = max(1, n / gonioN)
+        let strideStep = max(1, meterN / gonioN)
         let invSqrt2: Float = 0.70710678
         for i in 0..<gonioN {
-            let idx = min(n - 1, i * strideStep)
-            let l = left[idx]
-            let r = right[idx]
+            let idx = min(meterN - 1, i * strideStep)
+            let l = mLeft[idx]
+            let r = mRight[idx]
             gonioX[i] = max(-1, min(1, (l - r) * invSqrt2))
             gonioY[i] = max(-1, min(1, (l + r) * invSqrt2))
         }
@@ -521,6 +558,7 @@ final class AudioMeterEngine {
     private func decayTowardsRest(dt: Float) -> AudioMeterSnapshot {
         let clampedDT = max(0.004, min(0.1, dt))
         let decay = exp(-clampedDT / 0.12)
+        let traceDecay = exp(-clampedDT / 0.075)
         vuLinearL *= decay
         vuLinearR *= decay
         if vuLinearL < 1e-4 { vuLinearL = 0 }
@@ -545,22 +583,24 @@ final class AudioMeterEngine {
             if spectrumPeak[i] < 0.003 { spectrumPeak[i] = 0 }
             maxSpec = max(maxSpec, max(spectrumSmooth[i], spectrumPeak[i]))
         }
+        var maxScope: Float = 0
         for i in 0..<Self.scopeCount {
-            scopeL[i] *= 0.65
-            scopeR[i] *= 0.65
+            scopeL[i] *= traceDecay
+            scopeR[i] *= traceDecay
             if abs(scopeL[i]) < 0.002 { scopeL[i] = 0 }
             if abs(scopeR[i]) < 0.002 { scopeR[i] = 0 }
+            maxScope = max(maxScope, max(abs(scopeL[i]), abs(scopeR[i])))
         }
         for i in 0..<Self.goniometerCount {
-            gonioX[i] *= 0.65
-            gonioY[i] *= 0.65
+            gonioX[i] *= traceDecay
+            gonioY[i] *= traceDecay
             if abs(gonioX[i]) < 0.002 { gonioX[i] = 0 }
             if abs(gonioY[i]) < 0.002 { gonioY[i] = 0 }
         }
 
         let vuLDB = max(-20, min(3, linearToDB(vuLinearL) - AudioMeterSnapshot.vuReferenceDBFS))
         let vuRDB = max(-20, min(3, linearToDB(vuLinearR) - AudioMeterSnapshot.vuReferenceDBFS))
-        let atRest = vuLinearL == 0 && vuLinearR == 0 && maxSpec == 0
+        let atRest = vuLinearL == 0 && vuLinearR == 0 && maxSpec == 0 && maxScope == 0
             && peakHoldL <= -59.5 && peakHoldR <= -59.5
             && peakLEDTimerL == 0 && peakLEDTimerR == 0
 
