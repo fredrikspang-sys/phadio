@@ -1035,19 +1035,23 @@ struct LiveModeView: View {
                 }
             }
 
-            // Jog-Platter + Transport + Pitch-Bend row
+            // Jog-Platter + Transport + Pitch-Bend row (mirrored on Deck A so both platters sit toward the center mixer)
+            let platter = NativeJogPlatter(
+                angle: platterAngle,
+                accent: accent,
+                isPlaying: telemetry.isPlaying,
+                hasTrack: telemetry.hasTrack,
+                onScrubDelta: { deltaSec in
+                    let next = max(0, min(telemetry.durationSeconds, telemetry.playheadSeconds + deltaSec))
+                    live.engine.seek(seconds: next, on: deck)
+                }
+            )
+            .frame(width: 78, height: 78)
+
             HStack(spacing: 12) {
-                NativeJogPlatter(
-                    angle: platterAngle,
-                    accent: accent,
-                    isPlaying: telemetry.isPlaying,
-                    hasTrack: telemetry.hasTrack,
-                    onScrubDelta: { deltaSec in
-                        let next = max(0, min(telemetry.durationSeconds, telemetry.playheadSeconds + deltaSec))
-                        live.engine.seek(seconds: next, on: deck)
-                    }
-                )
-                .frame(width: 78, height: 78)
+                if deck == .b {
+                    platter
+                }
 
                 VStack(alignment: .leading, spacing: 6) {
                     // Elapsed / Remaining
@@ -1118,6 +1122,10 @@ struct LiveModeView: View {
                         }
                         Spacer()
                     }
+                }
+
+                if deck == .a {
+                    platter
                 }
             }
 
