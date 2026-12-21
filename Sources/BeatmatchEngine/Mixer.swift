@@ -85,20 +85,6 @@ public enum MixRenderer {
         let stemFade = Math.iround(0.05 * sr)
         let aBeatSec = aGrid.period > 0 ? aGrid.period : 60.0 / max(40.0, aGrid.bpm)
         let bBeatSec = bGrid.period > 0 ? bGrid.period : 60.0 / max(40.0, bGrid.bpm)
-        let effectiveA: SongAudio
-        if let maskA = parameters.aTransitionStems, maskA.anyMuted, let stemsA = aStems {
-            effectiveA = stemsA.applyingMask(
-                maskA,
-                to: a,
-                zoneStart: max(0, geometry.loopStartSample - stemFade),
-                zoneEnd: a.frameCount,
-                fadeFrames: stemFade,
-                fades: parameters.aStemFades,
-                beatDurationSeconds: aBeatSec
-            )
-        } else {
-            effectiveA = a
-        }
         let effectiveB: SongAudio
         if let maskB = parameters.bTransitionStems, maskB.anyMuted, let stemsB = bStems {
             let bEntrySample = Math.iround(bGrid.time(plan.entryBeat) * sr)
@@ -114,12 +100,25 @@ public enum MixRenderer {
         } else {
             effectiveB = b
         }
-        let assembled = LoopAssembler.assemble(
-            aLeft: effectiveA.left,
-            aRight: effectiveA.right,
+        var assembled = LoopAssembler.assemble(
+            aLeft: a.left,
+            aRight: a.right,
             geometry: geometry,
             reverseMode: parameters.loopReverseMode
         )
+        if let maskA = parameters.aTransitionStems, maskA.anyMuted, let stemsA = aStems {
+            LoopAssembler.applyTrackAStemFades(
+                assembledLeft: &assembled.left,
+                assembledRight: &assembled.right,
+                stemsA: stemsA,
+                maskA: maskA,
+                fades: parameters.aStemFades,
+                beatDurationSeconds: aBeatSec,
+                geometry: geometry,
+                reverseMode: parameters.loopReverseMode,
+                defaultFadeFrames: stemFade
+            )
+        }
         let stretched = try stretcher.stretch(
             left: assembled.left,
             right: assembled.right,
@@ -129,7 +128,7 @@ public enum MixRenderer {
         )
         let lag = stretchLag(reference: assembled.left, candidate: stretched.left, geometry: geometry)
         let rendered = try mix(
-            a: effectiveA,
+            a: a,
             b: effectiveB,
             aGrid: aGrid,
             bGrid: bGrid,
@@ -974,12 +973,107 @@ enum LoopAssembler {
     }
 
     /// Sample-exact repeats of the loop, with a steep Hann splice at each wrap.
-    /// `wIn + wOut` is 1, so identical samples on both sides stay at their own level.
+    /// wIn + wOut is 1, so identical samples on both sides stay at their own level.
     static func assemble(
         aLeft: [Int16],
         aRight: [Int16],
         geometry: TransitionGeometry,
         reverseMode: LoopReverseMode = .off
+    ) -> (left: [Double], right: [Double]) {
+        assembleCore(
+            readLeft: { pcm(aLeft, $0) },
+            readRight: { pcm(aRight, $0) },
+            geometry: geometry,
+            reverseMode: reverseMode
+        )
+    }
+
+    /// Sample-exact repeats of the loop for Float32 stereo stem buffers, keeping full 64-bit Double
+    /// precision with zero Int16 quantization.
+    static func assemble(
+        aLeft: [Float],
+        aRight: [Float],
+        geometry: TransitionGeometry,
+        reverseMode: LoopReverseMode = .off
+    ) -> (left: [Double], right: [Double]) {
+        assembleCore(
+            readLeft: { index in
+                (index >= 0 && index < aLeft.count) ? Double(aLeft[index]) : 0.0
+            },
+            readRight: { index in
+                (index >= 0 && index < aRight.count) ? Double(aRight[index]) : 0.0
+            },
+            geometry: geometry,
+            reverseMode: reverseMode
+        )
+    }
+
+    /// Applies Track A's per-stem 64-bit subtractive raised-cosine fade-out directly on the
+    /// assembled loop timeline (after LoopAssembler.assemble, before Rubber Band stretching).
+    /// Each muted stem is assembled with the exact same geometry and reverseMode, then subtracted
+    /// along one continuous raised-cosine curve from fadeStart so loop seams never re-trigger the fade.
+    static func applyTrackAStemFades(
+        assembledLeft: inout [Double],
+        assembledRight: inout [Double],
+        stemsA: StemSeparationResult,
+        maskA: StemMask,
+        fades: StemFadeSettings?,
+        beatDurationSeconds: Double,
+        geometry: TransitionGeometry,
+        reverseMode: LoopReverseMode,
+        defaultFadeFrames: Int
+    ) {
+        guard maskA.anyMuted,
+              abs(stemsA.sampleRate - geometry.sampleRate) < 1.0
+        else { return }
+        let assembledCount = min(assembledLeft.count, assembledRight.count)
+        guard assembledCount > 0 else { return }
+
+        let assembledLoopStart = max(0, min(assembledCount, geometry.loopStartSample - geometry.x0))
+        let defaultFade = max(1, defaultFadeFrames)
+        let beatSec = max(0.05, beatDurationSeconds)
+
+        for kind in StemKind.allCases where !maskA[kind] {
+            guard let buf = stemsA.stems[kind] else { continue }
+            let assembledStem = Self.assemble(
+                aLeft: buf.left,
+                aRight: buf.right,
+                geometry: geometry,
+                reverseMode: reverseMode
+            )
+            let stemFade = fades?[kind] ?? .defaultFast
+            let isBeatFade = stemFade.fadeOutBeats > 1e-6
+            let fadeStart = isBeatFade
+                ? assembledLoopStart
+                : max(0, assembledLoopStart - defaultFade)
+            guard fadeStart < assembledCount else { continue }
+
+            let rawFadeOut = isBeatFade
+                ? max(1, Math.iround(stemFade.fadeOutBeats * beatSec * geometry.sampleRate))
+                : defaultFade
+            let fadeOutFrames = min(rawFadeOut, assembledCount - fadeStart)
+            let fadeEnd = fadeStart + fadeOutFrames
+            let limit = min(assembledCount, assembledStem.left.count, assembledStem.right.count)
+
+            for i in fadeStart..<limit {
+                let muteDepth: Double
+                if i < fadeEnd {
+                    let t = Double(i - fadeStart) / Double(fadeOutFrames)
+                    muteDepth = 0.5 - 0.5 * cos(Double.pi * t)
+                } else {
+                    muteDepth = 1.0
+                }
+                assembledLeft[i] -= assembledStem.left[i] * muteDepth
+                assembledRight[i] -= assembledStem.right[i] * muteDepth
+            }
+        }
+    }
+
+    private static func assembleCore(
+        readLeft: (Int) -> Double,
+        readRight: (Int) -> Double,
+        geometry: TransitionGeometry,
+        reverseMode: LoopReverseMode
     ) -> (left: [Double], right: [Double]) {
         let x0 = geometry.x0
         let ls = geometry.loopStartSample
@@ -992,15 +1086,15 @@ enum LoopAssembler {
         var right: [Double] = []
         func take(_ from: Int, _ to: Int) {
             for index in from..<to {
-                left.append(pcm(aLeft, index))
-                right.append(pcm(aRight, index))
+                left.append(readLeft(index))
+                right.append(readRight(index))
             }
         }
         func appendReversedCycle() {
             for j in 0..<length {
                 let src = le - 1 - j
-                left.append(pcm(aLeft, src))
-                right.append(pcm(aRight, src))
+                left.append(readLeft(src))
+                right.append(readRight(src))
             }
         }
         switch reverseMode {
@@ -1021,8 +1115,8 @@ enum LoopAssembler {
                     let u = (Double(i) + 0.5) / Double(2 * h)
                     let wIn = 0.5 * (1 - cos(Double.pi * u))
                     let wOut = 1 - wIn
-                    left[dest] = pcm(aLeft, le + rel) * wOut + pcm(aLeft, ls + rel) * wIn
-                    right[dest] = pcm(aRight, le + rel) * wOut + pcm(aRight, ls + rel) * wIn
+                    left[dest] = readLeft(le + rel) * wOut + readLeft(ls + rel) * wIn
+                    right[dest] = readRight(le + rel) * wOut + readRight(ls + rel) * wIn
                 }
             }
             return (left, right)
@@ -1036,8 +1130,8 @@ enum LoopAssembler {
             if length > 0 {
                 for j in 0..<tailLen {
                     let src = le - 1 - (j % length)
-                    left.append(pcm(aLeft, src))
-                    right.append(pcm(aRight, src))
+                    left.append(readLeft(src))
+                    right.append(readRight(src))
                 }
             }
             guard h > 0 else { return (left, right) }
@@ -1049,8 +1143,8 @@ enum LoopAssembler {
                 let u = (Double(i) + 0.5) / Double(2 * h)
                 let wIn = 0.5 * (1 - cos(Double.pi * u))
                 let wOut = 1 - wIn
-                left[dest] = pcm(aLeft, ls + rel) * wOut + pcm(aLeft, le - 1 - rel) * wIn
-                right[dest] = pcm(aRight, ls + rel) * wOut + pcm(aRight, le - 1 - rel) * wIn
+                left[dest] = readLeft(ls + rel) * wOut + readLeft(le - 1 - rel) * wIn
+                right[dest] = readRight(ls + rel) * wOut + readRight(le - 1 - rel) * wIn
             }
             for k in 0..<passes {
                 let seam = (le - x0) + k * length
@@ -1062,8 +1156,8 @@ enum LoopAssembler {
                     let u = (Double(i) + 0.5) / Double(2 * h)
                     let wIn = 0.5 * (1 - cos(Double.pi * u))
                     let wOut = 1 - wIn
-                    left[dest] = pcm(aLeft, ls - 1 - rel) * wOut + pcm(aLeft, le - 1 - rel) * wIn
-                    right[dest] = pcm(aRight, ls - 1 - rel) * wOut + pcm(aRight, le - 1 - rel) * wIn
+                    left[dest] = readLeft(ls - 1 - rel) * wOut + readLeft(le - 1 - rel) * wIn
+                    right[dest] = readRight(ls - 1 - rel) * wOut + readRight(le - 1 - rel) * wIn
                 }
             }
             return (left, right)
@@ -1082,14 +1176,14 @@ enum LoopAssembler {
                 if passes % 2 == 0 {
                     for j in 0..<tailLen {
                         let src = ls + (j % length)
-                        left.append(pcm(aLeft, src))
-                        right.append(pcm(aRight, src))
+                        left.append(readLeft(src))
+                        right.append(readRight(src))
                     }
                 } else {
                     for j in 0..<tailLen {
                         let src = le - 1 - (j % length)
-                        left.append(pcm(aLeft, src))
-                        right.append(pcm(aRight, src))
+                        left.append(readLeft(src))
+                        right.append(readRight(src))
                     }
                 }
             }
@@ -1108,11 +1202,11 @@ enum LoopAssembler {
                     let wIn = 0.5 * (1 - cos(Double.pi * u))
                     let wOut = 1 - wIn
                     if fwdToRev {
-                        left[dest] = pcm(aLeft, le + rel) * wOut + pcm(aLeft, le - 1 - rel) * wIn
-                        right[dest] = pcm(aRight, le + rel) * wOut + pcm(aRight, le - 1 - rel) * wIn
+                        left[dest] = readLeft(le + rel) * wOut + readLeft(le - 1 - rel) * wIn
+                        right[dest] = readRight(le + rel) * wOut + readRight(le - 1 - rel) * wIn
                     } else {
-                        left[dest] = pcm(aLeft, ls - 1 - rel) * wOut + pcm(aLeft, ls + rel) * wIn
-                        right[dest] = pcm(aRight, ls - 1 - rel) * wOut + pcm(aRight, ls + rel) * wIn
+                        left[dest] = readLeft(ls - 1 - rel) * wOut + readLeft(ls + rel) * wIn
+                        right[dest] = readRight(ls - 1 - rel) * wOut + readRight(ls + rel) * wIn
                     }
                 }
             }
