@@ -1256,6 +1256,7 @@ final class PlaylistModel: ObservableObject {
         guard let data = try? Data(contentsOf: readURL),
               let saved = try? JSONDecoder().decode(SavedSession.self, from: data) else { return }
         parameters = saved.parameters
+        seedTransitionMemory(from: saved.parameters)
         approvedTransitions = saved.approved ?? [:]
         hotCues = saved.hotCues ?? [:]
         intensityCurve = IntensityCurve(values: saved.intensity)
@@ -1354,12 +1355,14 @@ final class PlaylistModel: ObservableObject {
     /// Track/transition change: write any pending debounced edit now, off the main thread.
     /// No pending save or unchanged bytes -> no disk write.
     func flushPendingSessionSaveInBackground() {
+        syncAndFlushTransitionMemory()
         guard pendingSessionSave else { return }
         sessionSaveWorkItem?.cancel()
         performDebouncedSessionWrite()
     }
 
     func flushSessionSave() {
+        syncAndFlushTransitionMemory(sync: true)
         sessionSaveWorkItem?.cancel()
         sessionSaveWorkItem = nil
         var dataToWrite: Data? = nil
@@ -1380,6 +1383,7 @@ final class PlaylistModel: ObservableObject {
     }
 
     func saveSet(to url: URL) throws {
+        syncAndFlushTransitionMemory()
         let saved = makeSavedSession()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

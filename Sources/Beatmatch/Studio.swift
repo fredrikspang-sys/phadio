@@ -234,7 +234,7 @@ extension PlaylistModel {
         _ = drafted
         assistantBusy = true
         assistantNote = L("Spør modellen om denne overgangen…", "Asking the model about this transition…")
-        let examples = styleExamples(excluding: key)
+        let examples = styleExamples(from: from, to: to)
         let prompt = [brief, intensityContext(), examples].filter { !$0.isEmpty }.joined(separator: "\n")
         Task { @MainActor in
             defer { self.assistantBusy = false }
@@ -336,6 +336,7 @@ extension PlaylistModel {
         suggestions[key] = nil
         saveSession()
         assistantNote = L("Brukte forslaget. B strekkes ikke, og rampen er ferdig når B kommer inn.", "Applied the suggestion. B is not stretched, and the ramp finishes when B enters.")
+        syncAndFlushTransitionMemory()
     }
 
     func acceptGhost(_ field: String, from: SongItem, to: SongItem) {
@@ -1307,35 +1308,6 @@ extension PlaylistModel {
         } else {
             assistantNote = decision.adjustments.map(Self.adjustmentLine).joined(separator: " ")
         }
-    }
-
-    /// Compact style examples ("fasit") extracted from the user's saved transitions so the
-    /// on-device model learns preferred patterns (Loop Off, 3-Band Exit, non-zero B entry, stem mutes)
-    /// while staying well inside Apple's 4096-token context window.
-    func styleExamples(excluding currentKey: String, maxCount: Int = 5) -> String {
-        var rows: [(score: Int, line: String)] = []
-        for (key, p) in parameters where key != currentKey {
-            let loopOff = p.loopDisabled == true
-            let eq3 = p.staggeredEQExit == true
-            let skipIntro = p.bEntryBeat > 0
-            let stemsA = p.aTransitionStems?.anyMuted == true
-            let stemsB = p.bTransitionStems?.anyMuted == true
-            let score = (loopOff ? 3 : 0) + (eq3 ? 2 : 0) + (skipIntro ? 2 : 0) + ((stemsA || stemsB) ? 1 : 0)
-            guard score > 0 else { continue }
-            var parts: [String] = []
-            parts.append(loopOff ? "loopOff" : "loop\(p.loopBars ?? 2)b")
-            if eq3 { parts.append("3bandEQ") }
-            if skipIntro { parts.append("bEntry=\(p.bEntryBeat)") }
-            parts.append("ramp=\(p.rampBars)")
-            if let swap = p.bassSwapBeat { parts.append("swap=\(swap)") }
-            if let cut = p.aCutFinishBeat { parts.append("cut=\(cut)") }
-            if stemsA { parts.append("muteAStems") }
-            if stemsB { parts.append("muteBStems") }
-            rows.append((score, "- " + parts.joined(separator: " ")))
-        }
-        guard !rows.isEmpty else { return "" }
-        let picked = rows.sorted { $0.score > $1.score }.prefix(maxCount).map(\.line)
-        return "User style examples:\n" + picked.joined(separator: "\n")
     }
 
     private func vocalByBeat(for song: SongItem) -> [Int: Double] {
