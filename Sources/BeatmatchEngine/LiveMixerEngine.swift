@@ -76,6 +76,8 @@ public struct DeckTelemetry: Sendable {
     public var clipped: Bool = false
     public var pitchBend: Double = 0
     public var playheadFrame: Int = 0
+    /// Monotonic ProcessInfo.systemUptime captured in the audio render callback when playheadFrame advanced.
+    public var renderTimestamp: Double = 0
     public var currentBar: Int = 1
     public var currentBeatInBar: Int = 1
     public var hotCues: [Int: Int] = [:]
@@ -455,6 +457,7 @@ private final class DeckDSP {
     // Transport & playback
     var isPlaying: Bool = false
     var playheadFrame: Double = 0.0
+    var lastRenderTimestamp: Double = 0.0
     var cueFrame: Double = 0.0
     var tempoRatio: Double = 1.0  // 0.88 ... 1.12 (+12% = faster)
     var syncLocked: Bool = false
@@ -567,6 +570,7 @@ private final class DeckDSP {
         self.peakHoldTicksR = 0
         self.isPlaying = false
         self.playheadFrame = 0
+        self.lastRenderTimestamp = ProcessInfo.processInfo.systemUptime
         self.srcReadFrame = 0
         self.srcReadPos = 0.0
         self.cueFrame = 0
@@ -587,6 +591,7 @@ private final class DeckDSP {
         guard let track else { return }
         let clamped = min(Double(max(0, track.frameCount - 1)), max(0.0, frame))
         playheadFrame = clamped
+        lastRenderTimestamp = ProcessInfo.processInfo.systemUptime
         srcReadFrame = Int(clamped)
         srcReadPos = clamped
         stretcher?.reset()
@@ -1060,6 +1065,8 @@ private final class DeckDSP {
             }
         }
 
+        lastRenderTimestamp = ProcessInfo.processInfo.systemUptime
+
         // Apply 64-bit 3-band EQ, 64-bit Bipolar Filter, and transport click-guard fade-in
         let targetLowLin = killLow ? 0.0 : ThreeBandEQStereo64.dbToLinear(eqLowDB)
         let targetMidLin = killMid ? 0.0 : ThreeBandEQStereo64.dbToLinear(eqMidDB)
@@ -1143,6 +1150,7 @@ private final class DeckDSP {
         t.clipped = clipped
         t.pitchBend = pitchBend
         t.playheadFrame = Int(playheadFrame)
+        t.renderTimestamp = lastRenderTimestamp
         t.hotCues = hotCues
         t.hasStems = (stems != nil)
         t.stemMask = stemMask

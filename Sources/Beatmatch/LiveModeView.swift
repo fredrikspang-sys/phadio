@@ -1,6 +1,5 @@
 #if os(macOS)
 import AppKit
-import QuartzCore
 import Combine
 import CoreAudio
 import SwiftUI
@@ -27,8 +26,8 @@ final class LiveModeController: ObservableObject {
     @Published var showAudioPopover: Bool = false
 
     @Published var telemetry = LiveTelemetry()
-    /// Monotonic CACurrentMediaTime() of the last telemetry snapshot (for vsync playhead interpolation).
-    var telemetryStamp: CFTimeInterval = CACurrentMediaTime()
+    let displayClockA = SmoothPlayheadClock()
+    let displayClockB = SmoothPlayheadClock()
     @Published var deckASongID: UUID? = nil
     @Published var deckBSongID: UUID? = nil
     @Published var deckAPath: String? = nil
@@ -517,7 +516,6 @@ final class LiveModeController: ObservableObject {
         lastPollDate = now
 
         let t = engine.telemetry()
-        telemetryStamp = CACurrentMediaTime()
         telemetry = t
 
         // 33 1/3 RPM = 200 degrees per second * tempoRatio
@@ -945,7 +943,7 @@ struct LiveModeView: View {
                 label: "DECK A",
                 accent: .blue,
                 telemetry: live.telemetry.deckA,
-                telemetryStamp: live.telemetryStamp,
+                displayClock: live.displayClockA,
                 pyramid: live.deckASongID.flatMap { model.rgbWaveforms[$0] },
                 grid: live.deckASongID.flatMap { model.song($0)?.analysis?.grid },
                 sampleRate: live.deckASongID.flatMap { model.song($0)?.audio.sampleRate } ?? 48000,
@@ -955,7 +953,7 @@ struct LiveModeView: View {
                 label: "DECK B",
                 accent: .orange,
                 telemetry: live.telemetry.deckB,
-                telemetryStamp: live.telemetryStamp,
+                displayClock: live.displayClockB,
                 pyramid: live.deckBSongID.flatMap { model.rgbWaveforms[$0] },
                 grid: live.deckBSongID.flatMap { model.song($0)?.analysis?.grid },
                 sampleRate: live.deckBSongID.flatMap { model.song($0)?.audio.sampleRate } ?? 48000,
@@ -1670,14 +1668,199 @@ private struct MomentaryBendButton: View {
     }
 }
 
-// MARK: - Scrolling RGB Waveform Lane (Metal Canvas + .drawingGroup())
+// MARK: - Scrolling RGB Waveform Lane (Tiled CGImage Cache + Render-Timestamp PLL + Metal Canvas)
+
+@MainActor
+final class SmoothPlayheadClock {
+    var displaySec: Double = 0
+    private var lastFrameTime: Double = 0
+    private var lastTrackID: UUID? = nil
+    private var initialized: Bool = false
+
+    func advance(now: Double, telemetry: DeckTelemetry) -> Double {
+        let effectiveRate = max(0.0, telemetry.tempoRatio * (1.0 + telemetry.pitchBend))
+        let hasLoop = telemetry.loopEnabled && telemetry.loopEndSeconds > telemetry.loopStartSeconds
+        let loopLen = hasLoop ? (telemetry.loopEndSeconds - telemetry.loopStartSeconds) : 0.0
+
+        let audioSec: Double
+        if telemetry.isPlaying {
+            let age = telemetry.renderTimestamp > 0 ? max(0.0, min(0.08, now - telemetry.renderTimestamp)) : 0.0
+            var target = telemetry.playheadSeconds + age * effectiveRate
+            if hasLoop && target >= telemetry.loopEndSeconds {
+                target = telemetry.loopStartSeconds + (target - telemetry.loopStartSeconds).truncatingRemainder(dividingBy: loopLen)
+            }
+            audioSec = target
+        } else {
+            audioSec = telemetry.playheadSeconds
+        }
+
+        if !initialized || !telemetry.isPlaying || lastTrackID != telemetry.trackID || abs(audioSec - displaySec) > 0.08 {
+            displaySec = audioSec
+            lastFrameTime = now
+            lastTrackID = telemetry.trackID
+            initialized = true
+            return displaySec
+        }
+
+        let dt = max(0.0, min(0.05, now - lastFrameTime))
+        lastFrameTime = now
+        let pull = (audioSec - displaySec) * min(1.0, dt * 8.0)
+        let step = dt * effectiveRate + pull
+        displaySec += max(0.0, step)
+        if hasLoop && displaySec >= telemetry.loopEndSeconds {
+            displaySec = telemetry.loopStartSeconds + (displaySec - telemetry.loopStartSeconds).truncatingRemainder(dividingBy: loopLen)
+        }
+        return displaySec
+    }
+}
+
+private struct WaveformTile {
+    let index: Int
+    let startSec: Double
+    let widthPt: CGFloat
+    let image: CGImage
+    let scale: CGFloat
+}
+
+private struct WaveformTileCacheKey: Hashable {
+    let trackID: UUID
+    let pxPerSecBucket: Int
+    let heightPt: Int
+}
+
+@MainActor
+private final class WaveformTileCache {
+    static let shared = WaveformTileCache()
+    static let tileLogicalWidth: CGFloat = 1024.0
+    static let tileScale: CGFloat = 2.0
+    private let maxCachedKeys = 4
+
+    private var store: [WaveformTileCacheKey: [Int: WaveformTile]] = [:]
+    private var lru: [WaveformTileCacheKey] = []
+
+    func tile(
+        trackID: UUID,
+        index: Int,
+        pyramid: RGBWaveformPyramid,
+        pxPerSec: Double,
+        heightPt: CGFloat,
+        visibleWindowSeconds: Double
+    ) -> WaveformTile? {
+        guard pxPerSec > 1.0, heightPt >= 4.0, pyramid.sampleRate > 0 else { return nil }
+        let bucketPx = Int((pxPerSec * 2.0).rounded())
+        let hInt = Int(heightPt.rounded())
+        let key = WaveformTileCacheKey(trackID: trackID, pxPerSecBucket: bucketPx, heightPt: hInt)
+
+        if let existing = store[key]?[index] {
+            touch(key)
+            return existing
+        }
+
+        guard let rendered = renderTile(
+            index: index,
+            pyramid: pyramid,
+            pxPerSec: Double(bucketPx) * 0.5,
+            heightPt: CGFloat(hInt),
+            visibleWindowSeconds: visibleWindowSeconds
+        ) else {
+            return nil
+        }
+
+        var map = store[key] ?? [:]
+        map[index] = rendered
+        store[key] = map
+        touch(key)
+        evictIfNeeded()
+        return rendered
+    }
+
+    private func touch(_ key: WaveformTileCacheKey) {
+        if let idx = lru.firstIndex(of: key) {
+            lru.remove(at: idx)
+        }
+        lru.append(key)
+    }
+
+    private func evictIfNeeded() {
+        while lru.count > maxCachedKeys {
+            let oldest = lru.removeFirst()
+            store.removeValue(forKey: oldest)
+        }
+    }
+
+    private func renderTile(
+        index: Int,
+        pyramid: RGBWaveformPyramid,
+        pxPerSec: Double,
+        heightPt: CGFloat,
+        visibleWindowSeconds: Double
+    ) -> WaveformTile? {
+        let sr = pyramid.sampleRate
+        let spanFrames = Int(visibleWindowSeconds * sr)
+        let windowWidthPt = visibleWindowSeconds * pxPerSec
+        guard let level = pyramid.level(pixels: max(1, Int(windowWidthPt / 1.8)), spanFrames: spanFrames),
+              level.count > 0 else {
+            return nil
+        }
+
+        let scale = Self.tileScale
+        let widthPt = Self.tileLogicalWidth
+        let pixelW = max(1, Int((widthPt * scale).rounded()))
+        let pixelH = max(1, Int((heightPt * scale).rounded()))
+
+        guard let ctx = CGContext(
+            data: nil,
+            width: pixelW,
+            height: pixelH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.setShouldAntialias(true)
+
+        let tileDurationSec = Double(widthPt) / pxPerSec
+        let tileStartSec = Double(index) * tileDurationSec
+        let tileEndSec = tileStartSec + tileDurationSec
+        let bucket = Double(level.bucket)
+        let binSec = bucket / sr
+        let binW = max(1.0, binSec * pxPerSec) + 0.4
+        let midY = heightPt * 0.5
+
+        let startBin = max(0, Int(floor((max(0.0, tileStartSec) * sr) / bucket)) - 1)
+        let endBin = min(level.count - 1, Int(ceil((max(0.0, tileEndSec) * sr) / bucket)) + 1)
+
+        if startBin <= endBin {
+            for bin in startBin...endBin {
+                let x = (Double(bin) * binSec - tileStartSec) * pxPerSec
+                let lo = Double(level.low[bin]) / 255.0
+                let mi = Double(level.mid[bin]) / 255.0
+                let hi = Double(level.high[bin]) / 255.0
+                let amp = min(1.0, max(lo, max(mi, hi)) * 1.15)
+                let barH = max(2.0, CGFloat(amp) * (heightPt * 0.84))
+                let r = min(1.0, lo * 1.15 + mi * 0.25)
+                let g = min(1.0, mi * 1.05 + hi * 0.45)
+                let b = min(1.0, hi * 1.25 + lo * 0.15)
+                ctx.setFillColor(red: r, green: g, blue: b, alpha: 1.0)
+                ctx.fill(CGRect(x: x, y: midY - barH * 0.5, width: binW, height: barH))
+            }
+        }
+
+        guard let cgImage = ctx.makeImage() else { return nil }
+        return WaveformTile(index: index, startSec: tileStartSec, widthPt: widthPt, image: cgImage, scale: scale)
+    }
+}
 
 @MainActor
 private struct ScrollingRGBWaveformLane: View {
     var label: String
     var accent: Color
     var telemetry: DeckTelemetry
-    var telemetryStamp: CFTimeInterval
+    var displayClock: SmoothPlayheadClock
     var pyramid: RGBWaveformPyramid?
     var grid: BeatGrid?
     var sampleRate: Double
@@ -1685,107 +1868,89 @@ private struct ScrollingRGBWaveformLane: View {
 
     private let visibleWindowSeconds: Double = 16.0
 
-    /// Display-synced playhead: extrapolates from the last telemetry snapshot (<=80 ms) at the deck rate.
-    private func interpolatedPlayhead(now: CFTimeInterval) -> Double {
-        guard telemetry.isPlaying else { return telemetry.playheadSeconds }
-        let dt = max(0, min(0.08, now - telemetryStamp))
-        var sec = telemetry.playheadSeconds + dt * max(0, telemetry.tempoRatio)
-        if telemetry.loopEnabled && telemetry.loopEndSeconds > telemetry.loopStartSeconds && sec >= telemetry.loopEndSeconds {
-            let len = telemetry.loopEndSeconds - telemetry.loopStartSeconds
-            sec = telemetry.loopStartSeconds + (sec - telemetry.loopStartSeconds).truncatingRemainder(dividingBy: len)
-        }
-        return sec
-    }
-
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 TimelineView(.animation(paused: !telemetry.isPlaying)) { timeline in
-                Canvas { ctx, size in
-                    let w = size.width
-                    let h = size.height
-                    let midY = h * 0.5
-                    let centerX = (w * 0.5).rounded()
-                    let pxPerSec = w / visibleWindowSeconds
-                    let playSec = interpolatedPlayhead(now: CACurrentMediaTime())
-                    let startSec = playSec - visibleWindowSeconds * 0.5
-                    let endSec = playSec + visibleWindowSeconds * 0.5
+                    Canvas(opaque: true) { ctx, size in
+                        let w = size.width
+                        let h = size.height
+                        let centerX = (w * 0.5).rounded()
+                        let pxPerSec = w / visibleWindowSeconds
+                        let playSec = displayClock.advance(now: ProcessInfo.processInfo.systemUptime, telemetry: telemetry)
+                        let startSec = playSec - visibleWindowSeconds * 0.5
+                        let endSec = playSec + visibleWindowSeconds * 0.5
 
-                    ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.08, green: 0.09, blue: 0.11)))
+                        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.08, green: 0.09, blue: 0.11)))
 
-                    // Active loop highlight
-                    if telemetry.loopEnabled && telemetry.loopEndSeconds > telemetry.loopStartSeconds {
-                        let lx0 = centerX + (telemetry.loopStartSeconds - playSec) * pxPerSec
-                        let lx1 = centerX + (telemetry.loopEndSeconds - playSec) * pxPerSec
-                        let rect = CGRect(x: max(0, lx0), y: 0, width: max(0, min(w, lx1) - max(0, lx0)), height: h)
-                        ctx.fill(Path(rect), with: .color(accent.opacity(0.18)))
-                    }
-
-                    // Beat & bar markers
-                    if let grid, grid.period > 0.05 {
-                        let b0 = Int(floor((startSec - grid.c0) / grid.period))
-                        let b1 = Int(ceil((endSec - grid.c0) / grid.period))
-                        for b in b0...b1 {
-                            let bt = grid.time(b)
-                            let x = (centerX + (bt - playSec) * pxPerSec).rounded() + 0.5
-                            if x < 0 || x > w { continue }
-                            let isDownbeat = ((b - grid.downbeatMod4) % 4 + 4) % 4 == 0
-                            var p = Path()
-                            p.move(to: CGPoint(x: x, y: 0))
-                            p.addLine(to: CGPoint(x: x, y: h))
-                            ctx.stroke(p, with: .color(Color.white.opacity(isDownbeat ? 0.28 : 0.09)), lineWidth: isDownbeat ? 1.5 : 1.0)
+                        // Active loop highlight
+                        if telemetry.loopEnabled && telemetry.loopEndSeconds > telemetry.loopStartSeconds {
+                            let lx0 = centerX + (telemetry.loopStartSeconds - playSec) * pxPerSec
+                            let lx1 = centerX + (telemetry.loopEndSeconds - playSec) * pxPerSec
+                            let rect = CGRect(x: max(0, lx0), y: 0, width: max(0, min(w, lx1) - max(0, lx0)), height: h)
+                            ctx.fill(Path(rect), with: .color(accent.opacity(0.18)))
                         }
-                    }
 
-                    // RGB Waveform bars: bin-anchored (world-space). Each bin has a fixed time,
-                    // height and colour; only its sub-pixel x translates while scrolling.
-                    if let pyramid, pyramid.sampleRate > 0 {
-                        let sr = pyramid.sampleRate
-                        let spanFrames = Int(visibleWindowSeconds * sr)
-                        if let level = pyramid.level(pixels: max(1, Int(w / 1.8)), spanFrames: spanFrames), level.count > 0 {
-                            let bucket = Double(level.bucket)
-                            let binSec = bucket / sr
-                            let binW = max(1.0, binSec * pxPerSec) + 0.4
-                            let startBin = max(0, Int(floor((max(0, startSec) * sr) / bucket)) - 1)
-                            let endBin = min(level.count - 1, Int(ceil((max(0, endSec) * sr) / bucket)) + 1)
-                            if startBin <= endBin {
-                                for bin in startBin...endBin {
-                                    let x = centerX + (Double(bin) * binSec - playSec) * pxPerSec
-                                    let lo = Double(level.low[bin]) / 255.0
-                                    let mi = Double(level.mid[bin]) / 255.0
-                                    let hi = Double(level.high[bin]) / 255.0
-                                    let amp = min(1.0, max(lo, max(mi, hi)) * 1.15)
-                                    let barH = max(2.0, CGFloat(amp) * (h * 0.84))
-                                    let r = min(1.0, lo * 1.15 + mi * 0.25)
-                                    let g = min(1.0, mi * 1.05 + hi * 0.45)
-                                    let b = min(1.0, hi * 1.25 + lo * 0.15)
-                                    let rect = CGRect(x: x, y: midY - barH * 0.5, width: binW, height: barH)
-                                    ctx.fill(Path(rect), with: .color(Color(red: r, green: g, blue: b)))
+                        // Beat & bar markers
+                        if let grid, grid.period > 0.05 {
+                            let b0 = Int(floor((startSec - grid.c0) / grid.period))
+                            let b1 = Int(ceil((endSec - grid.c0) / grid.period))
+                            for b in b0...b1 {
+                                let bt = grid.time(b)
+                                let x = (centerX + (bt - playSec) * pxPerSec).rounded() + 0.5
+                                if x < 0 || x > w { continue }
+                                let isDownbeat = ((b - grid.downbeatMod4) % 4 + 4) % 4 == 0
+                                var p = Path()
+                                p.move(to: CGPoint(x: x, y: 0))
+                                p.addLine(to: CGPoint(x: x, y: h))
+                                ctx.stroke(p, with: .color(Color.white.opacity(isDownbeat ? 0.28 : 0.09)), lineWidth: isDownbeat ? 1.5 : 1.0)
+                            }
+                        }
+
+                        // Cached Retina CGImage waveform tiles (only 1-2 draws per frame)
+                        if let pyramid, let trackID = telemetry.trackID, pyramid.sampleRate > 0, pxPerSec > 1.0, h >= 4.0 {
+                            let bucketPxPerSec = Double(Int((pxPerSec * 2.0).rounded())) * 0.5
+                            let tileDurationSec = Double(WaveformTileCache.tileLogicalWidth) / bucketPxPerSec
+                            let trackDuration = Double(pyramid.frameCount) / pyramid.sampleRate
+                            let firstTile = max(0, Int(floor(max(0.0, startSec) / tileDurationSec)))
+                            let lastTile = max(firstTile, Int(floor(max(0.0, endSec) / tileDurationSec)))
+                            for idx in firstTile...lastTile {
+                                if Double(idx) * tileDurationSec > trackDuration + 1.0 { break }
+                                if let tile = WaveformTileCache.shared.tile(
+                                    trackID: trackID,
+                                    index: idx,
+                                    pyramid: pyramid,
+                                    pxPerSec: pxPerSec,
+                                    heightPt: h,
+                                    visibleWindowSeconds: visibleWindowSeconds
+                                ) {
+                                    let tx = centerX + (tile.startSec - playSec) * pxPerSec
+                                    let tileW = (tileDurationSec) * pxPerSec
+                                    let tileRect = CGRect(x: tx, y: 0, width: tileW, height: h)
+                                    ctx.draw(Image(decorative: tile.image, scale: tile.scale), in: tileRect)
                                 }
                             }
                         }
-                    }
 
-                    // Hot Cue markers
-                    let cueColors: [Color] = [.blue, .green, .orange, .purple]
-                    for (slot, frame) in telemetry.hotCues where (0..<4).contains(slot) {
-                        let sec = Double(frame) / max(sampleRate, 1.0)
-                        let x = (centerX + (sec - playSec) * pxPerSec).rounded() + 0.5
-                        if x < 0 || x > w { continue }
-                        var p = Path()
-                        p.move(to: CGPoint(x: x, y: 0))
-                        p.addLine(to: CGPoint(x: x, y: h))
-                        ctx.stroke(p, with: .color(cueColors[slot]), lineWidth: 1.5)
-                    }
+                        // Hot Cue markers
+                        let cueColors: [Color] = [.blue, .green, .orange, .purple]
+                        for (slot, frame) in telemetry.hotCues where (0..<4).contains(slot) {
+                            let sec = Double(frame) / max(sampleRate, 1.0)
+                            let x = (centerX + (sec - playSec) * pxPerSec).rounded() + 0.5
+                            if x < 0 || x > w { continue }
+                            var p = Path()
+                            p.move(to: CGPoint(x: x, y: 0))
+                            p.addLine(to: CGPoint(x: x, y: h))
+                            ctx.stroke(p, with: .color(cueColors[slot]), lineWidth: 1.5)
+                        }
 
-                    // Center fixed playhead
-                    var ph = Path()
-                    ph.move(to: CGPoint(x: centerX, y: 0))
-                    ph.addLine(to: CGPoint(x: centerX, y: h))
-                    ctx.stroke(ph, with: .color(Color.white), lineWidth: 2.0)
-                    _ = timeline.date
-                }
-                .drawingGroup()
+                        // Center fixed playhead
+                        var ph = Path()
+                        ph.move(to: CGPoint(x: centerX, y: 0))
+                        ph.addLine(to: CGPoint(x: centerX, y: h))
+                        ctx.stroke(ph, with: .color(Color.white), lineWidth: 2.0)
+                        _ = timeline.date
+                    }
                 }
                 .gesture(
                     DragGesture(minimumDistance: 0)
