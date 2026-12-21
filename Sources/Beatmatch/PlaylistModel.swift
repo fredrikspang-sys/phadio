@@ -1246,10 +1246,12 @@ final class PlaylistModel: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    LocalAPIController.shared.stop()
                     self?.flushSessionSave()
                 }
             }
         }
+        LocalAPIController.shared.attach(model: self)
         reloadTraining()
         reloadIntensityTraining()
         let readURL = FileManager.default.fileExists(atPath: sessionURL().path) ? sessionURL() : legacySessionURL()

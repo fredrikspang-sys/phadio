@@ -104,6 +104,8 @@ let package = Package(
                 .linkedFramework("AudioToolbox", .when(platforms: [.macOS])),
                 .linkedFramework("CoreMIDI", .when(platforms: [.macOS])),
                 .linkedFramework("Accelerate", .when(platforms: [.macOS])),
+                .linkedFramework("Network", .when(platforms: [.macOS])),
+                .linkedFramework("Security", .when(platforms: [.macOS])),
             ]
         ),
         .testTarget(

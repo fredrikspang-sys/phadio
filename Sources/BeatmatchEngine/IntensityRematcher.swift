@@ -162,6 +162,17 @@ public enum IntensityRematcher {
         return min(4, max(1, Int((clamped * 3.0).rounded()) + 1))
     }
 
+    /// Scores a single directed transition from outgoing Track A to incoming Track B purely from RAM.
+    public static func score(
+        from outgoing: RematchTrack,
+        to incoming: RematchTrack,
+        thresholds: ClassificationThresholds = .v7
+    ) -> TransitionCompatibility {
+        let a = buildProfile(for: outgoing, thresholds: thresholds)
+        let b = buildProfile(for: incoming, thresholds: thresholds)
+        return scorePair(from: a, to: b)
+    }
+
     /// Computes an intensity-preserving rematch preview purely from RAM analysis data.
     public static func rematch(
         tracks: [RematchTrack],

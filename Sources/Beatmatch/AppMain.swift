@@ -6,6 +6,7 @@ import SwiftUI
 struct BeatmatchApp: App {
     @StateObject private var model = PlaylistModel()
     @ObservedObject private var lang = LanguageStore.shared
+    @ObservedObject private var localAPI = LocalAPIController.shared
 
     var body: some Scene {
         WindowGroup {
@@ -95,6 +96,23 @@ struct BeatmatchApp: App {
                 }
                 .keyboardShortcut(.delete, modifiers: [.command, .shift])
                 .disabled(model.busy || model.selectedTransition() == nil)
+            }
+            CommandMenu(lang.t("Lokalt API", "Local API")) {
+                Button {
+                    localAPI.enabled.toggle()
+                } label: {
+                    let portSuffix = localAPI.activePort.map { " (127.0.0.1:\($0))" } ?? ""
+                    let title = lang.t("Lokalt API", "Local API") + portSuffix
+                    if localAPI.enabled {
+                        Label(title, systemImage: "checkmark")
+                    } else {
+                        Text(title)
+                    }
+                }
+                Divider()
+                Button(lang.t("Ny API-token", "Rotate API Token")) {
+                    localAPI.rotateToken()
+                }
             }
             CommandMenu(lang.t("Språk", "Language")) {
                 ForEach(AppLanguage.allCases) { option in
