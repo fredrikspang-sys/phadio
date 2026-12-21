@@ -198,8 +198,24 @@ struct PlaylistView: View {
                     model.removeSelection()
                 }
                 Spacer()
+                IconButton(systemName: "wand.and.stars", help: lang.t("Auto-miks på nytt", "Re-Auto Mix"), enabled: model.songs.count >= 2) {
+                    model.confirmReAutoMix = true
+                }
             }
             .padding(8)
+            .confirmationDialog(
+                lang.t("Auto-miks hele køen på nytt?", "Re-Auto Mix entire queue?"),
+                isPresented: $model.confirmReAutoMix,
+                titleVisibility: .visible
+            ) {
+                Button(lang.t("Auto-miks på nytt", "Re-Auto Mix"), role: .destructive) { model.reAutoMixQueue() }
+                Button(lang.t("Avbryt", "Cancel"), role: .cancel) {}
+            } message: {
+                Text(lang.t(
+                    "Dette nullstiller alle manuelle overgangsinnstillinger for de \(model.queueTransitionCount) overgangene og beregner dem automatisk på nytt. Rekkefølge, analyse og stems beholdes.",
+                    "This resets all manual transition overrides across the \(model.queueTransitionCount) transitions and recalculates them automatically. Your track order, analysis, and stems are kept."
+                ))
+            }
         }
         .navigationSplitViewColumnWidth(min: 240, ideal: 300)
     }

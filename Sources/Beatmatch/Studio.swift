@@ -406,6 +406,47 @@ extension PlaylistModel {
             : "Overgangen bruker allerede automatiske innstillinger."
     }
 
+    /// Number of transitions in the current queue (adjacent song pairs).
+    var queueTransitionCount: Int { max(0, songs.count - 1) }
+
+    /// Re-auto-mixes the whole queue: clears every per-transition override, measurement, warning,
+    /// suggestion, explanation, report and approval, keeps song order, analysis and stems, and
+    /// rebuilds all briefs so every pair uses the automatic defaults (same as a freshly loaded queue).
+    /// Each pair gets an undo snapshot, so Undo on a transition restores its previous manual settings.
+    func reAutoMixQueue() {
+        guard songs.count >= 2 else { return }
+        haltPlayback()
+        abAutoCompare = false
+        var cleared = 0
+        for index in 0..<(songs.count - 1) {
+            let from = songs[index]
+            let to = songs[index + 1]
+            let key = pairKey(from, to)
+            if parameters[key] != nil { cleared += 1 }
+            recordUndo(from: from, to: to)
+            parameters[key] = nil
+            measurements[key] = nil
+            renderWarnings[key] = nil
+            suggestions[key] = nil
+            explanations[key] = nil
+            reports[key] = nil
+            reportSummaries[key] = nil
+            approvedTransitions[key] = nil
+        }
+        auditionClip = nil
+        auditionKey = ""
+        previewClip = nil
+        previewWave = nil
+        previewKey = ""
+        objectWillChange.send()
+        saveSession()
+        refreshBriefs()
+        assistantNote = ""
+        let total = songs.count - 1
+        status = L("Hele køen er automiksa på nytt: \(total) overganger (\(cleared) hadde manuelle innstillinger). Rekkefølge, analyse og stems er beholdt.",
+                   "Re-auto-mixed the whole queue: \(total) transitions (\(cleared) had manual overrides). Track order, analysis, and stems are kept.")
+    }
+
     /// Sets manual loopStartBeat on the outgoing song from the current playhead/marker position.
     /// Works even when the transition is refused (no automatic clean rhythm loop found).
     func setLoopStartFromPlayhead(from: SongItem, to: SongItem) {

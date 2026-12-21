@@ -263,6 +263,7 @@ final class PlaylistModel: ObservableObject {
     @Published var rgbWaveforms: [UUID: RGBWaveformPyramid] = [:]
     @Published var useRGBWaveforms = true
     @Published var dropTargeted = false
+    @Published var confirmReAutoMix = false
 
     private var undoStacks: [String: [TransitionParameters]] = [:]
     private var redoStacks: [String: [TransitionParameters]] = [:]
