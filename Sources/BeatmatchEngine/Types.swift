@@ -106,6 +106,9 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
     public var loopReverseMode: LoopReverseMode
     /// When true (with loopReverseMode != .off), fades Track A's reversed loop smoothly to silence ending at Cut (tCut1).
     public var reverseLoopFadeToCut: Bool
+    /// Earliest point (0-100 % of the outgoing song) where automatic loop selection may start.
+    /// Manual loopStartBeat ignores it. Falls back to the latest valid window when nothing fits.
+    public var minLoopPositionPercent: Int
 
     /// Convenience compatibility flag (true when loopReverseMode != .off).
     public var reverseLoop: Bool {
@@ -135,8 +138,10 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         bTransitionStems: StemMask? = nil,
         loopReverseMode: LoopReverseMode = .off,
         reverseLoop: Bool? = nil,
-        reverseLoopFadeToCut: Bool = false
+        reverseLoopFadeToCut: Bool = false,
+        minLoopPositionPercent: Int = 70
     ) {
+        self.minLoopPositionPercent = minLoopPositionPercent
         self.loopBars = loopBars
         self.loopStartBeat = loopStartBeat
         self.tonalityDB = tonalityDB
@@ -172,6 +177,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         case lowHz, highHz, aFaderDB, bGainDB, ceilingDBTP, echoCutOffsetBeats, teaserDisabled, aLoopLowpass
         case aTransitionStems, bTransitionStems
         case loopReverseMode, reverseLoop, reverseLoopFadeToCut
+        case minLoopPositionPercent
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -197,6 +203,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         try c.encodeIfPresent(bTransitionStems, forKey: .bTransitionStems)
         try c.encode(loopReverseMode, forKey: .loopReverseMode)
         try c.encode(reverseLoopFadeToCut, forKey: .reverseLoopFadeToCut)
+        try c.encode(minLoopPositionPercent, forKey: .minLoopPositionPercent)
     }
 
     public init(from decoder: Decoder) throws {
@@ -228,6 +235,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
             self.loopReverseMode = .off
         }
         self.reverseLoopFadeToCut = try c.decodeIfPresent(Bool.self, forKey: .reverseLoopFadeToCut) ?? false
+        self.minLoopPositionPercent = try c.decodeIfPresent(Int.self, forKey: .minLoopPositionPercent) ?? 70
     }
 
     public static let v7 = TransitionParameters()

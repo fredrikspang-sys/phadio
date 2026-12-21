@@ -483,6 +483,28 @@ struct TopMixerBar: View {
                         onEditingChanged: clearMeasurementsOnEnd(from: from, to: to)
                     )
                     MixerRotaryKnob(
+                        title: lang.t("Tidligst", "Earliest"),
+                        value: Binding<Double>(
+                            get: { Double(model.binding(from: from, to: to).wrappedValue.minLoopPositionPercent) },
+                            set: { model.binding(from: from, to: to).wrappedValue.minLoopPositionPercent = min(100, max(0, Int(($0 / 5).rounded()) * 5)) }
+                        ),
+                        range: 0...100,
+                        step: 5,
+                        defaultValue: Double(defaults.minLoopPositionPercent),
+                        format: "%.0f%%",
+                        accent: .orange,
+                        diameter: 34,
+                        isManualOverride: eff.settings.minLoopPositionPercent != defaults.minLoopPositionPercent,
+                        helpText: eff.settings.loopStartBeat != nil
+                            ? lang.t("Tidligst overgang: \(eff.settings.minLoopPositionPercent) % · ignoreres nå fordi sløyfestart er satt manuelt", "Earliest transition: \(eff.settings.minLoopPositionPercent)% · ignored now because loop start is set manually")
+                            : lang.t("Automatisk sløyfevalg starter ikke før \(eff.settings.minLoopPositionPercent) % av den utgående låten (manuell sløyfestart overstyrer; dobbeltklikk = 70 %)", "Automatic loop selection starts no earlier than \(eff.settings.minLoopPositionPercent)% of the outgoing song (manual loop start overrides; double-click = 70%)"),
+                        onReset: {
+                            model.binding(from: from, to: to).wrappedValue.minLoopPositionPercent = defaults.minLoopPositionPercent
+                        },
+                        onEditingChanged: clearMeasurementsOnEnd(from: from, to: to)
+                    )
+                    .opacity(eff.settings.loopStartBeat != nil ? 0.45 : 1.0)
+                    MixerRotaryKnob(
                         title: lang.t("Sløyfe", "Loop"),
                         value: loopBarsIndexBinding(from: from, to: to, effective: eff),
                         range: 0...2,

@@ -245,6 +245,48 @@ public enum TransitionPlanner {
             }
             return nil
         }
+        let minPercent = min(max(parameters.minLoopPositionPercent, 0), 100)
+        let beatIndexMax = beats.map(\.index).max() ?? 0
+        let duration: Double = {
+            if let f = outgoingFrames, grid.sampleRate > 0 { return Double(f) / grid.sampleRate }
+            return grid.time(beatIndexMax + 1)
+        }()
+        func minBeat(forPercent pct: Int) -> Int {
+            guard pct > 0, grid.period > 0, duration > 0 else { return Int.min }
+            let t = Double(pct) / 100.0 * duration
+            return Int(ceil((t - grid.c0) / grid.period))
+        }
+        // Respect the Earliest threshold first; if nothing fits, relax in 5 % steps so we
+        // pick the latest valid window instead of refusing.
+        var pct = minPercent
+        while true {
+            let floorBeat = minBeat(forPercent: pct)
+            var stepWarnings: [String] = []
+            if let pick = autoLoop(beats, grid: grid, parameters: parameters, bars: bars, measurements: measurements, soundScores: soundScores, outgoingFrames: outgoingFrames, minStartBeat: floorBeat, warnings: &stepWarnings) {
+                warnings.append(contentsOf: stepWarnings)
+                if pct < minPercent {
+                    warnings.append("No usable loop after the Earliest setting (\(minPercent) %) — using the latest valid loop (from \(pct) %).")
+                }
+                return pick
+            }
+            if pct <= 0 { return nil }
+            pct = max(0, pct - 5)
+        }
+    }
+
+    private static func autoLoop(
+        _ allBeats: [ClassifiedBeat],
+        grid: BeatGrid,
+        parameters: TransitionParameters,
+        bars: [BarPortrait],
+        measurements: [BeatMeasurement],
+        soundScores: [Int: BeatSoundScore],
+        outgoingFrames: Int?,
+        minStartBeat: Int,
+        warnings: inout [String]
+    ) -> LoopPick? {
+        let beats = minStartBeat == Int.min ? allBeats : allBeats.filter { $0.index >= minStartBeat }
+        guard !beats.isEmpty else { return nil }
         let lengths: [Int]
         if let bars = parameters.loopBars {
             lengths = [max(1, bars) * 4]
@@ -301,7 +343,7 @@ public enum TransitionPlanner {
             allowedLengths: lengths,
             outgoingFrames: outgoingFrames,
             soundScores: soundScores
-        ) {
+        ), sparse.startBeat >= minStartBeat {
             warnings.append("Sparse or irregular beat grid in the outgoing song — using best-effort loop fallback. Check by ear or set a manual loop start.")
             return sparse
         }
