@@ -76,6 +76,7 @@ public enum DrumTease {
             phraseCutoffBeat: transitionPlan.phraseCutoffBeat,
             vocalGuard: transitionPlan.vocalGuard,
             manualCutActive: parameters.aCutFinishBeat != nil,
+            extendCutByOneLoop: parameters.loopReverseMode == .forwardThenReverse,
             bShiftSamples: 0,
             lowHz: min(parameters.lowHz, parameters.highHz),
             highHz: max(parameters.lowHz, parameters.highHz),

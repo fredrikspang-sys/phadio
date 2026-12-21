@@ -161,6 +161,7 @@ public enum TransitionPlanner {
             phraseCutoffBeat: plan.phraseCutoffBeat,
             vocalGuard: plan.vocalGuard,
             manualCutActive: parameters.aCutFinishBeat != nil,
+            extendCutByOneLoop: parameters.loopReverseMode == .forwardThenReverse,
             bShiftSamples: 0,
             lowHz: parameters.lowHz,
             highHz: parameters.highHz,
@@ -180,7 +181,7 @@ public enum TransitionPlanner {
             exactUntil: Double(max(0, geometry.nAExact - geometry.ditherRamp)) / geometry.sampleRate,
             exactBFrom: Double(geometry.outputFrames) / geometry.sampleRate,
             windowStart: max(0, geometry.tR - bar),
-            windowEnd: max(max(geometry.tSwap, geometry.tPhraseCutoff ?? geometry.tSwap), geometry.tBMidRevealEnd ?? geometry.tSwap) + bar
+            windowEnd: max(max(max(geometry.tSwap, geometry.tPhraseCutoff ?? geometry.tSwap), geometry.tBMidRevealEnd ?? geometry.tSwap), geometry.tCut1) + bar
         )
     }
 

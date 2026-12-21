@@ -293,12 +293,14 @@ enum GeometryBuilder {
             }
             return Double(mB0) / sampleRate + bGrid.time(beat)
         }
-        let effectiveCutEndBeat = extendCutByOneLoop ? (cutEndBeat + loopBeats) : cutEndBeat
-        let tCut0 = bBeatTime(cutStartBeat)
+        let applyLoopExtension = extendCutByOneLoop && !manualCutActive
+        let effectiveCutStartBeat = applyLoopExtension ? (cutStartBeat + loopBeats) : cutStartBeat
+        let effectiveCutEndBeat = applyLoopExtension ? (cutEndBeat + loopBeats) : cutEndBeat
+        let tCut0 = bBeatTime(effectiveCutStartBeat)
         let tCut1 = bBeatTime(effectiveCutEndBeat)
         let tSwap = tB0 + Double(beatsAfterEntry) * bOverlapPeriod
         let jSwap = rampBeats + max(1, Int(ceil(Double(beatsAfterEntry) / octaveScale)))
-        let jCutEnd = extendCutByOneLoop
+        let jCutEnd = (applyLoopExtension || manualCutActive)
             ? rampBeats + max(1, Int(ceil(Double(max(1, effectiveCutEndBeat - entryBeat)) / octaveScale)))
             : jSwap
         let tPhraseCutoff: Double?
@@ -360,7 +362,7 @@ enum GeometryBuilder {
                 max(tSwap + swapHalf, tPhraseCutoff ?? (tSwap + swapHalf)),
                 tBMidRevealEnd ?? (tSwap + swapHalf)
             ),
-            extendCutByOneLoop ? (tCut1 + swapHalf) : 0
+            (applyLoopExtension || manualCutActive) ? (tCut1 + swapHalf) : 0
         )
         let ditherRamp = max(1, Math.iround(0.05 * sampleRate))
         var bStretch: BStretchSpec? = nil

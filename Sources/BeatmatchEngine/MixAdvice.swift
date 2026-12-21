@@ -445,6 +445,7 @@ public enum MixClock {
                 phraseCutoffBeat: plan.phraseCutoffBeat,
                 vocalGuard: plan.vocalGuard,
                 manualCutActive: settings.aCutFinishBeat != nil,
+                extendCutByOneLoop: settings.loopReverseMode == .forwardThenReverse,
                 bShiftSamples: 0,
                 lowHz: settings.lowHz,
                 highHz: settings.highHz,

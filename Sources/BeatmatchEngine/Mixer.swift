@@ -448,7 +448,7 @@ public enum MixRenderer {
         )
         let swapKillTime = geometry.tSwap + 0.125 * geometry.periodB
         let phraseEndTime = geometry.tPhraseCutoff.map { max(swapKillTime, $0) } ?? swapKillTime
-        let endTime = (parameters?.loopReverseMode == .forwardThenReverse)
+        let endTime = (parameters?.loopReverseMode == .forwardThenReverse || geometry.manualCutActive)
             ? max(phraseEndTime, geometry.tCut1 + 0.125 * geometry.periodB)
             : phraseEndTime
         let kill = Int(endTime * sr) + 2
