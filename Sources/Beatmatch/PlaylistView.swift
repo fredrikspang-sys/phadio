@@ -198,6 +198,13 @@ struct PlaylistView: View {
                     model.removeSelection()
                 }
                 Spacer()
+                IconButton(
+                    systemName: "arrow.triangle.swap",
+                    help: lang.t("Rematch intensitet", "Rematch Intensity"),
+                    enabled: model.analyzedSongCount >= 3
+                ) {
+                    model.prepareIntensityRematch()
+                }
                 IconButton(systemName: "wand.and.stars", help: lang.t("Auto-miks på nytt", "Re-Auto Mix"), enabled: model.songs.count >= 2) {
                     model.confirmReAutoMix = true
                 }
@@ -215,6 +222,19 @@ struct PlaylistView: View {
                     "Dette nullstiller alle manuelle overgangsinnstillinger for de \(model.queueTransitionCount) overgangene og beregner dem automatisk på nytt. Rekkefølge, analyse og stems beholdes.",
                     "This resets all manual transition overrides across the \(model.queueTransitionCount) transitions and recalculates them automatically. Your track order, analysis, and stems are kept."
                 ))
+            }
+            .sheet(isPresented: Binding(
+                get: { model.rematchPreview != nil },
+                set: { if !$0 { model.rematchPreview = nil } }
+            )) {
+                if let preview = model.rematchPreview {
+                    RematchPreviewSheet(
+                        model: model,
+                        preview: preview,
+                        onDismiss: { model.rematchPreview = nil },
+                        onApply: { model.applyIntensityRematch(preview) }
+                    )
+                }
             }
         }
         .navigationSplitViewColumnWidth(min: 240, ideal: 300)

@@ -264,6 +264,7 @@ final class PlaylistModel: ObservableObject {
     @Published var useRGBWaveforms = true
     @Published var dropTargeted = false
     @Published var confirmReAutoMix = false
+    @Published var rematchPreview: RematchPreview?
 
     private var undoStacks: [String: [TransitionParameters]] = [:]
     private var redoStacks: [String: [TransitionParameters]] = [:]
@@ -930,6 +931,112 @@ final class PlaylistModel: ObservableObject {
         refreshBriefs()
         prioritizeAnalysis()
         saveSession()
+    }
+
+    var analyzedSongCount: Int {
+        songs.reduce(0) { $0 + ($1.analysis != nil ? 1 : 0) }
+    }
+
+    func effectiveIntensityLevel(for song: SongItem, displayedScore: Double) -> Int {
+        if let manual = intensityRank(for: song) {
+            return min(4, max(1, manual))
+        }
+        return IntensityRematcher.bucket(for: displayedScore)
+    }
+
+    func prepareIntensityRematch() {
+        guard analyzedSongCount >= 3 else {
+            status = L("Minst 3 analyserte låter kreves for rematch.", "At least 3 analyzed tracks are required for rematch.")
+            return
+        }
+        let scores = displayedIntensity()
+        let tracks: [RematchTrack] = songs.enumerated().map { idx, song in
+            let score = idx < scores.count ? scores[idx] : 0.5
+            let level = effectiveIntensityLevel(for: song, displayedScore: score)
+            return RematchTrack(
+                id: song.id,
+                title: song.url.deletingPathExtension().lastPathComponent,
+                intensityLevel: level,
+                analysis: song.analysis,
+                portrait: portraits[song.id],
+                frameCount: song.audio.frameCount,
+                sampleRate: song.audio.sampleRate
+            )
+        }
+        let preview = IntensityRematcher.rematch(tracks: tracks, thresholds: .v7)
+        rematchPreview = preview
+    }
+
+    func applyIntensityRematch(_ preview: RematchPreview) {
+        let byID = Dictionary(uniqueKeysWithValues: songs.map { ($0.id, $0) })
+        guard preview.proposedOrder.count == songs.count,
+              Set(preview.proposedOrder) == Set(byID.keys) else {
+            rematchPreview = nil
+            return
+        }
+        guard preview.hasChanges else {
+            rematchPreview = nil
+            return
+        }
+
+        // Track existing adjacent pair keys so unchanged pairs keep their manual overrides
+        var oldPairs = Set<String>()
+        if songs.count >= 2 {
+            for i in 0..<(songs.count - 1) {
+                oldPairs.insert(pairKey(songs[i], songs[i + 1]))
+            }
+        }
+
+        haltPlayback()
+        abAutoCompare = false
+
+        let previousSelection = selection
+        songs = preview.proposedOrder.compactMap { byID[$0] }
+        intensityDraft = nil
+        rematchPreview = nil
+
+        // Clear stale overrides/caches only for pairs that changed
+        if songs.count >= 2 {
+            for i in 0..<(songs.count - 1) {
+                let from = songs[i]
+                let to = songs[i + 1]
+                let key = pairKey(from, to)
+                if !oldPairs.contains(key) {
+                    parameters[key] = nil
+                    measurements[key] = nil
+                    renderWarnings[key] = nil
+                    suggestions[key] = nil
+                    explanations[key] = nil
+                    reports[key] = nil
+                    reportSummaries[key] = nil
+                    approvedTransitions[key] = nil
+                    planCache[key] = nil
+                    timelineCache[key] = nil
+                }
+            }
+        }
+
+        TeaserStateCache.shared.clear()
+        auditionClip = nil
+        auditionKey = ""
+        previewClip = nil
+        previewWave = nil
+        previewKey = ""
+
+        if let prev = previousSelection, byID[prev] != nil {
+            selection = prev
+        } else {
+            selection = songs.first?.id
+        }
+
+        objectWillChange.send()
+        refreshBriefs()
+        saveSession()
+
+        status = String(format: L(
+            "Rematch brukt: snittscore %.1f → %.1f, svake overganger %d → %d (%.1f ms).",
+            "Rematch applied: avg score %.1f → %.1f, weak transitions %d → %d (%.1f ms)."
+        ), preview.beforeAvgScore, preview.afterAvgScore, preview.beforeWeakCount, preview.afterWeakCount, preview.elapsedMs)
     }
 
     /// The row is still in the playlist and its analysis was not cancelled.
