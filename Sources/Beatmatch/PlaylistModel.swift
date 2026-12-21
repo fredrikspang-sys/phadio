@@ -183,6 +183,7 @@ final class PlaylistModel: ObservableObject {
         didSet {
             if selection != oldValue {
                 soloSongID = nil
+                flushPendingSessionSaveInBackground()
             }
         }
     }
@@ -1236,6 +1237,14 @@ final class PlaylistModel: ObservableObject {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }
+    }
+
+    /// Track/transition change: write any pending debounced edit now, off the main thread.
+    /// No pending save or unchanged bytes -> no disk write.
+    func flushPendingSessionSaveInBackground() {
+        guard pendingSessionSave else { return }
+        sessionSaveWorkItem?.cancel()
+        performDebouncedSessionWrite()
     }
 
     func flushSessionSave() {
