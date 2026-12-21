@@ -110,16 +110,20 @@ struct TimelinePane: View {
         let planned = model.plan(from: from, to: to)
         let tl = model.timeline(from: from, to: to)
         let grid = from.analysis?.grid
+        let isLoopOff = settings.loopDisabled == true
         let startBeat = settings.loopStartBeat ?? planned?.loop?.startBeat
         let lengthBeats = settings.loopLengthBeats ?? planned?.loop?.lengthBeats ?? ((settings.loopBars ?? 2) * 4)
         let startTrim = settings.loopStartTrimMs ?? 0
-        let endTrim = settings.loopEndTrimMs ?? 0
+        let endTrim = isLoopOff ? 0 : (settings.loopEndTrimMs ?? 0)
         let startClock: String = {
             let secs = tl?.loopStart ?? (startBeat.flatMap { b in grid?.time(b) } ?? 0)
             let whole = max(0, Int(secs.rounded()))
             return String(format: "%d:%02d", whole / 60, whole % 60)
         }()
         let lengthLabel: String = {
+            if isLoopOff {
+                return lang.t("Sløyfe av", "Loop Off")
+            }
             if lengthBeats % 4 == 0 {
                 let b = lengthBeats / 4
                 let unit = b == 1 ? lang.t("takt", "bar") : lang.t("takter", "bars")
@@ -129,11 +133,12 @@ struct TimelinePane: View {
         }()
         let hasOverride = settings.hasLoopOverride
         let canEdit = from.analysis != nil
+        let canEditLength = canEdit && !isLoopOff
 
         HStack(spacing: 8) {
             // Start group
             HStack(spacing: 3) {
-                Text(lang.t("Sløyfestart", "Loop Start"))
+                Text(isLoopOff ? lang.t("Overgangsstart", "Blend Start") : lang.t("Sløyfestart", "Loop Start"))
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.secondary)
 
@@ -195,7 +200,7 @@ struct TimelinePane: View {
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.secondary)
 
-                fineNudgeButton("‹", help: lang.t("Forkort sløyfe -1 slag (⌥-klikk: slutt -10 ms)", "Shorten loop -1 beat (⌥-click: end -10 ms)"), disabled: !canEdit) {
+                fineNudgeButton("‹", help: lang.t("Forkort sløyfe -1 slag (⌥-klikk: slutt -10 ms)", "Shorten loop -1 beat (⌥-click: end -10 ms)"), disabled: !canEditLength) {
                     if NSEvent.modifierFlags.contains(.option) {
                         model.stepLoopEndTrim(from: from, to: to, byMs: -10)
                     } else {
@@ -206,7 +211,7 @@ struct TimelinePane: View {
                 HStack(spacing: 4) {
                     Text(lengthLabel)
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle((settings.loopLengthBeats != nil || settings.loopBars != nil) ? Color.orange : Color.primary)
+                        .foregroundStyle((isLoopOff || settings.loopLengthBeats != nil || settings.loopBars != nil) ? Color.orange : Color.primary)
                     if abs(endTrim) >= 0.05 {
                         Text(String(format: "%+.0fms", endTrim))
                             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
@@ -220,7 +225,7 @@ struct TimelinePane: View {
                 .padding(.vertical, 2)
                 .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
 
-                fineNudgeButton("›", help: lang.t("Forleng sløyfe +1 slag (⌥-klikk: slutt +10 ms)", "Extend loop +1 beat (⌥-click: end +10 ms)"), disabled: !canEdit) {
+                fineNudgeButton("›", help: lang.t("Forleng sløyfe +1 slag (⌥-klikk: slutt +10 ms)", "Extend loop +1 beat (⌥-click: end +10 ms)"), disabled: !canEditLength) {
                     if NSEvent.modifierFlags.contains(.option) {
                         model.stepLoopEndTrim(from: from, to: to, byMs: 10)
                     } else {
@@ -229,10 +234,10 @@ struct TimelinePane: View {
                 }
 
                 HStack(spacing: 2) {
-                    fineMicroButton("-10ms", help: lang.t("Finjuster slutt -10 ms", "Micro-trim end -10 ms"), disabled: !canEdit) {
+                    fineMicroButton("-10ms", help: lang.t("Finjuster slutt -10 ms", "Micro-trim end -10 ms"), disabled: !canEditLength) {
                         model.stepLoopEndTrim(from: from, to: to, byMs: -10)
                     }
-                    fineMicroButton("+10ms", help: lang.t("Finjuster slutt +10 ms", "Micro-trim end +10 ms"), disabled: !canEdit) {
+                    fineMicroButton("+10ms", help: lang.t("Finjuster slutt +10 ms", "Micro-trim end +10 ms"), disabled: !canEditLength) {
                         model.stepLoopEndTrim(from: from, to: to, byMs: 10)
                     }
                 }
@@ -393,13 +398,13 @@ struct TimelinePane: View {
             let x1 = CGFloat((timeline.loopStart + timeline.loopLength - start) / span) * pointer.width
             let time = start + span * Double(pointer.start.x) / Double(max(pointer.width, 1))
             let handleHalf: CGFloat = 10
-            if abs(pointer.start.x - x1) <= handleHalf {
+            if !timeline.loopDisabled && abs(pointer.start.x - x1) <= handleHalf {
                 viewState.drag = .loopEndEdge(origLengthBeats: loop.lengthBeats)
                 viewState.previewLoopLengthBeats = loop.lengthBeats
             } else if abs(pointer.start.x - x0) <= handleHalf {
                 viewState.drag = .loopStartEdge(origBeat: loop.startBeat)
                 viewState.previewLoopBeat = loop.startBeat
-            } else if pointer.start.x > x0 + handleHalf && pointer.start.x < x1 - handleHalf {
+            } else if !timeline.loopDisabled && pointer.start.x > x0 + handleHalf && pointer.start.x < x1 - handleHalf {
                 viewState.drag = .loopBox(startBeat: loop.startBeat, dragStartTime: time)
                 viewState.previewLoopBeat = loop.startBeat
             } else if let field = markerField(at: pointer.start.x, width: pointer.width, start: start, span: span, timeline: timeline) {
@@ -535,7 +540,7 @@ struct TimelinePane: View {
         let x0 = CGFloat((timeline.loopStart - start) / span) * width
         let x1 = CGFloat((timeline.loopStart + timeline.loopLength - start) / span) * width
         let headerBottom = min(layout.aRect.maxY, layout.aRect.minY + 18)
-        if point.y >= layout.aRect.minY && point.y <= headerBottom && point.x >= x0 - 6 && point.x <= x1 + 6 {
+        if !timeline.loopDisabled && point.y >= layout.aRect.minY && point.y <= headerBottom && point.x >= x0 - 6 && point.x <= x1 + 6 {
             model.resetLoop(from: from, to: to)
             return true
         }
@@ -551,7 +556,7 @@ struct TimelinePane: View {
         guard point.y >= layout.aRect.minY && point.y <= layout.aRect.maxY else { return nil }
         let x0 = CGFloat((timeline.loopStart - start) / span) * width
         let x1 = CGFloat((timeline.loopStart + timeline.loopLength - start) / span) * width
-        if abs(point.x - x0) <= 10 || abs(point.x - x1) <= 10 {
+        if abs(point.x - x0) <= 10 || (!timeline.loopDisabled && abs(point.x - x1) <= 10) {
             return .resizeLeftRight
         }
         return nil
@@ -567,12 +572,14 @@ struct TimelinePane: View {
         let x0 = CGFloat((timeline.loopStart - start) / span) * width
         let x1 = CGFloat((timeline.loopStart + timeline.loopLength - start) / span) * width
         if abs(point.x - x0) <= 10 {
-            return lang.t("Dra for å flytte sløyfestart slag for slag", "Drag to adjust loop start beat-by-beat")
+            return timeline.loopDisabled
+                ? lang.t("Dra for å flytte overgangsstart slag for slag", "Drag to adjust blend start beat-by-beat")
+                : lang.t("Dra for å flytte sløyfestart slag for slag", "Drag to adjust loop start beat-by-beat")
         }
-        if abs(point.x - x1) <= 10 {
+        if !timeline.loopDisabled && abs(point.x - x1) <= 10 {
             return lang.t("Dra for å endre sløyfelengde slag for slag", "Drag to adjust loop length beat-by-beat")
         }
-        if point.y <= min(layout.aRect.maxY, layout.aRect.minY + 18) && point.x >= x0 && point.x <= x1 {
+        if !timeline.loopDisabled && point.y <= min(layout.aRect.maxY, layout.aRect.minY + 18) && point.x >= x0 && point.x <= x1 {
             return lang.t("Dobbeltklikk sløyfetoppen for å nullstille til Auto", "Double-click loop header to reset to Auto")
         }
         return nil
@@ -651,20 +658,23 @@ struct TimelinePane: View {
         let settings = model.settings(from: from, to: to)
         let loopX0 = x(timeline.loopStart)
         let loopX1 = x(timeline.loopStart + timeline.loopLength)
-        let loop = CGRect(x: loopX0, y: aRect.minY, width: max(2, loopX1 - loopX0), height: bRect.maxY - aRect.minY)
-        context.fill(Path(loop), with: .color(.orange.opacity(0.15)))
-        // Distinct draggable loop handle border on A's lane
+        let isLoopOff = timeline.loopDisabled
         let aLoopBox = CGRect(x: loopX0, y: aRect.minY + 1, width: max(4, loopX1 - loopX0), height: aRect.height - 2)
-        context.stroke(Path(roundedRect: aLoopBox, cornerRadius: 3), with: .color(.orange.opacity(0.85)), lineWidth: 1.5)
-
-        // Top loop header strip (double-click to reset) + crisp Start/End edge grab handles
-        let headerRect = CGRect(x: aLoopBox.minX, y: aLoopBox.minY, width: aLoopBox.width, height: min(14, aLoopBox.height * 0.28))
-        context.fill(Path(roundedRect: headerRect, cornerRadius: 2), with: .color(.orange.opacity(0.24)))
         let handleH = min(28, max(14, aLoopBox.height * 0.48))
         let handleY = aLoopBox.midY - handleH / 2
         let startHandle = CGRect(x: loopX0 - 3.5, y: handleY, width: 7, height: handleH)
+        if !isLoopOff {
+            let loop = CGRect(x: loopX0, y: aRect.minY, width: max(2, loopX1 - loopX0), height: bRect.maxY - aRect.minY)
+            context.fill(Path(loop), with: .color(.orange.opacity(0.15)))
+            // Distinct draggable loop handle border on A's lane
+            context.stroke(Path(roundedRect: aLoopBox, cornerRadius: 3), with: .color(.orange.opacity(0.85)), lineWidth: 1.5)
+            // Top loop header strip (double-click to reset)
+            let headerRect = CGRect(x: aLoopBox.minX, y: aLoopBox.minY, width: aLoopBox.width, height: min(14, aLoopBox.height * 0.28))
+            context.fill(Path(roundedRect: headerRect, cornerRadius: 2), with: .color(.orange.opacity(0.24)))
+        }
         let endHandle = CGRect(x: loopX1 - 3.5, y: handleY, width: 7, height: handleH)
-        for hRect in [startHandle, endHandle] {
+        let handles = isLoopOff ? [startHandle] : [startHandle, endHandle]
+        for hRect in handles {
             context.fill(Path(roundedRect: hRect, cornerRadius: 3), with: .color(.orange.opacity(0.92)))
             context.stroke(Path(roundedRect: hRect, cornerRadius: 3), with: .color(.black.opacity(0.45)), lineWidth: 0.8)
             var grip = Path()
@@ -685,11 +695,19 @@ struct TimelinePane: View {
             let dx1 = x(dragEnd)
             let whole = max(0, Int(dragStart.rounded()))
             let clk = String(format: "%d:%02d", whole / 60, whole % 60)
-            let dragRect = CGRect(x: dx0, y: aRect.minY + 1, width: max(6, dx1 - dx0), height: aRect.height - 2)
-            let quality = loopPocketQuality(analysis: a, startBeat: dragBeat, lengthBeats: loopBeats)
-            context.fill(Path(roundedRect: dragRect, cornerRadius: 3), with: .color(quality.color.opacity(0.32)))
-            context.stroke(Path(roundedRect: dragRect, cornerRadius: 3), with: .color(quality.color), lineWidth: 2.0)
-            pill(context, rect: CGRect(x: dx0, y: aRect.midY - 10, width: max(150, dx1 - dx0), height: 20), text: lang.t("Slag \(dragBeat)\(deltaStr) · \(clk) · \(quality.label)", "Beat \(dragBeat)\(deltaStr) · \(clk) · \(quality.label)"), tint: quality.color, strength: 0.92)
+            if isLoopOff {
+                var dragLine = Path()
+                dragLine.move(to: CGPoint(x: dx0, y: aRect.minY))
+                dragLine.addLine(to: CGPoint(x: dx0, y: bRect.maxY))
+                context.stroke(dragLine, with: .color(.orange), lineWidth: 2.0)
+                pill(context, rect: CGRect(x: dx0 + 4, y: aRect.midY - 10, width: 130, height: 20), text: lang.t("Slag \(dragBeat)\(deltaStr) · \(clk)", "Beat \(dragBeat)\(deltaStr) · \(clk)"), tint: .orange, strength: 0.92)
+            } else {
+                let dragRect = CGRect(x: dx0, y: aRect.minY + 1, width: max(6, dx1 - dx0), height: aRect.height - 2)
+                let quality = loopPocketQuality(analysis: a, startBeat: dragBeat, lengthBeats: loopBeats)
+                context.fill(Path(roundedRect: dragRect, cornerRadius: 3), with: .color(quality.color.opacity(0.32)))
+                context.stroke(Path(roundedRect: dragRect, cornerRadius: 3), with: .color(quality.color), lineWidth: 2.0)
+                pill(context, rect: CGRect(x: dx0, y: aRect.midY - 10, width: max(150, dx1 - dx0), height: 20), text: lang.t("Slag \(dragBeat)\(deltaStr) · \(clk) · \(quality.label)", "Beat \(dragBeat)\(deltaStr) · \(clk) · \(quality.label)"), tint: quality.color, strength: 0.92)
+            }
         }
 
         // Live ghost & delta badge when dragging the End edge handle
@@ -713,7 +731,7 @@ struct TimelinePane: View {
         // Visual mix automation curves (A high/mid cut, A low-pass tint, B entry + bass swap, Teaser envelope)
         drawAutomationCurves(context: context, aRect: aRect, bRect: bRect, timeline: timeline, settings: settings, plan: plan, x: x)
 
-        mark(context, x: loopX0, height: size.height, color: .orange, label: lang.t("Sløyfe", "Loop"))
+        mark(context, x: loopX0, height: size.height, color: .orange, label: isLoopOff ? lang.t("Start", "Blend") : lang.t("Sløyfe", "Loop"))
         mark(context, x: x(timeline.rampEnd), height: size.height, color: .blue, label: lang.t("Rampe", "Ramp"))
         mark(context, x: x(timeline.bEntry), height: size.height, color: .cyan, label: lang.t("B inn", "B in"))
         mark(context, x: x(timeline.cutEnd), height: size.height, color: .red, label: lang.t("Kutt", "Cut"))
@@ -792,7 +810,7 @@ struct TimelinePane: View {
 
     private func sourceA(_ time: Double, timeline: TransitionTimeline?) -> Double? {
         guard let timeline else { return time }
-        if time < timeline.loopStart { return time }
+        if timeline.loopDisabled || time < timeline.loopStart { return time }
         let length = max(0.05, timeline.loopLength)
         var phase = (time - timeline.loopStart).truncatingRemainder(dividingBy: length)
         if phase < 0 { phase += length }
@@ -1117,7 +1135,7 @@ struct TimelinePane: View {
         guard let timeline = lane?.timeline,
               let analysis = from.analysis,
               let loop = model.plan(from: from, to: to)?.loop else { return max(0, axis) }
-        if axis < timeline.loopStart { return max(0, axis) }
+        if timeline.loopDisabled || axis < timeline.loopStart { return max(0, axis) }
         let length = max(0.05, timeline.loopLength)
         var phase = (axis - timeline.loopStart).truncatingRemainder(dividingBy: length)
         if phase < 0 { phase += length }

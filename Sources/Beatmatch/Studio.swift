@@ -257,7 +257,7 @@ extension PlaylistModel {
         let settings = settings(from: from, to: to)
         let facts = """
         \(brief)
-        Current choices: loop beat \(settings.loopStartBeat.map(String.init) ?? "auto") bars \(settings.loopBars.map(String.init) ?? "auto"), ramp \(settings.rampBars) bars, cut beat \(settings.aCutFinishBeat.map(String.init) ?? "auto"), bass swap \(settings.bassSwapBeat.map(String.init) ?? "auto").
+        Current choices: loop \(settings.loopDisabled == true ? "off (straight blend)" : "beat \(settings.loopStartBeat.map(String.init) ?? "auto") bars \(settings.loopBars.map(String.init) ?? "auto")"), ramp \(settings.rampBars) bars, cut beat \(settings.aCutFinishBeat.map(String.init) ?? "auto"), bass swap \(settings.bassSwapBeat.map(String.init) ?? "auto").
         \(intensityContext())
         Explain these choices in Norwegian from the numbers only.
         """
@@ -319,6 +319,7 @@ extension PlaylistModel {
         }
         var merged = decision.parameters
         let previous = parameters[key]
+        merged.loopDisabled = previous?.loopDisabled
         merged.teaserDisabled = previous?.teaserDisabled
         merged.aLoopLowpass = previous?.aLoopLowpass
         merged.loopReverseMode = previous?.loopReverseMode ?? .off
@@ -337,6 +338,7 @@ extension PlaylistModel {
         var settings = self.settings(from: from, to: to)
         switch field {
         case "loop":
+            settings.loopDisabled = decision.parameters.loopDisabled
             settings.loopStartBeat = decision.parameters.loopStartBeat
             settings.loopBars = decision.parameters.loopBars
         case "ramp":
@@ -360,6 +362,7 @@ extension PlaylistModel {
         let settings = self.settings(from: from, to: to)
         switch field {
         case "loop":
+            decision.parameters.loopDisabled = settings.loopDisabled
             decision.parameters.loopStartBeat = settings.loopStartBeat
             decision.parameters.loopBars = settings.loopBars
         case "ramp":
@@ -1013,8 +1016,10 @@ extension PlaylistModel {
         var bEntry: Double?
         var bFile: Double?
         if let to, let timeline = timeline(from: from, to: to) {
-            loopStart = timeline.loopStart
-            loopLength = timeline.loopLength
+            if !timeline.loopDisabled {
+                loopStart = timeline.loopStart
+                loopLength = timeline.loopLength
+            }
             if abs(to.audio.sampleRate - from.audio.sampleRate) > 1 {
                 mismatched = true
             } else {
@@ -1050,7 +1055,7 @@ extension PlaylistModel {
         let loopLenOverride = settings.loopLengthBeats ?? -1
         let loopStartTrim = settings.loopStartTrimMs ?? 0
         let loopEndTrim = settings.loopEndTrimMs ?? 0
-        return "mix|\(from.url.path)|\(to.url.path)|\(from.audio.frameCount)|\(to.audio.frameCount)|\(from.audio.sampleRate)|\(loopStart)|\(loopLen)|\(loopLenOverride)|\(loopStartTrim)|\(loopEndTrim)|\(plan.rampBeats)|\(plan.entryBeat)|\(plan.cutStartBeat)|\(plan.cutEndBeat)|\(plan.swapBeat)|\(plan.melodicClashCut)|\(plan.phraseCutoffBeat ?? -1)|\(plan.vocalGuard != nil)|\(settings.tonalityDB)|\(settings.melodicMarginDB)|\(settings.highMarginDB)|\(settings.lowHz)|\(settings.highHz)|\(settings.aFaderDB)|\(settings.bGainDB)|\(settings.ceilingDBTP)|\(settings.echoCutOffsetBeats)|\(settings.teaserDisabled == true)|\(settings.aLoopLowpass == true)|\(settings.loopReverseMode.rawValue)|\(settings.reverseLoopFadeToCut)|\(settings.aTransitionStems ?? .allOn)|\(settings.bTransitionStems ?? .allOn)|\(settings.aStemFades ?? .defaultFast)|\(settings.bStemFades ?? .defaultFast)|\(barsBefore)|\(barsAfter)"
+        return "mix|\(from.url.path)|\(to.url.path)|\(from.audio.frameCount)|\(to.audio.frameCount)|\(from.audio.sampleRate)|\(settings.loopDisabled == true)|\(loopStart)|\(loopLen)|\(loopLenOverride)|\(loopStartTrim)|\(loopEndTrim)|\(plan.rampBeats)|\(plan.entryBeat)|\(plan.cutStartBeat)|\(plan.cutEndBeat)|\(plan.swapBeat)|\(plan.melodicClashCut)|\(plan.phraseCutoffBeat ?? -1)|\(plan.vocalGuard != nil)|\(settings.tonalityDB)|\(settings.melodicMarginDB)|\(settings.highMarginDB)|\(settings.lowHz)|\(settings.highHz)|\(settings.aFaderDB)|\(settings.bGainDB)|\(settings.ceilingDBTP)|\(settings.echoCutOffsetBeats)|\(settings.teaserDisabled == true)|\(settings.aLoopLowpass == true)|\(settings.loopReverseMode.rawValue)|\(settings.reverseLoopFadeToCut)|\(settings.aTransitionStems ?? .allOn)|\(settings.bTransitionStems ?? .allOn)|\(settings.aStemFades ?? .defaultFast)|\(settings.bStemFades ?? .defaultFast)|\(barsBefore)|\(barsAfter)"
     }
 
     private func auditionCacheKey(from: SongItem, to: SongItem?, spec: AuditionSpec) -> String {

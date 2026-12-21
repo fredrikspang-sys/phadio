@@ -161,6 +161,7 @@ struct BStretchSpec: Sendable {
 
 struct TransitionGeometry: Sendable {
     var sampleRate: Double
+    var loopDisabled: Bool
     var aStart: Int
     var preBeats: Int
     var x0: Int
@@ -217,6 +218,7 @@ enum GeometryBuilder {
         aStart: Int,
         loopStartBeat: Int,
         loopBeats: Int,
+        loopDisabled: Bool = false,
         loopStartTrimMs: Double = 0,
         loopEndTrimMs: Double = 0,
         rampBeats: Int,
@@ -249,13 +251,22 @@ enum GeometryBuilder {
         }
         let preBeats = min(4, max(0, loopStartBeat - (aGrid.indices.min() ?? loopStartBeat)))
         let startTrimSec = min(0.5, max(-0.5, loopStartTrimMs / 1000.0))
-        let endTrimSec = min(0.5, max(-0.5, loopEndTrimMs / 1000.0))
+        let endTrimSec = loopDisabled ? 0.0 : min(0.5, max(-0.5, loopEndTrimMs / 1000.0))
         let hasLoopTrim = abs(startTrimSec) > 1e-9 || abs(endTrimSec) > 1e-9
         let baseLoopStartSec = aGrid.time(loopStartBeat)
         let loopStartSample: Int
         let loopEndSample: Int
         let loopLength: Int
-        if hasLoopTrim {
+        if loopDisabled {
+            guard aFrames > 64 else {
+                throw PlanError("The outgoing song is too short for a transition.")
+            }
+            let rawStart = Math.iround((baseLoopStartSec + startTrimSec) * sampleRate)
+            loopStartSample = max(0, min(aFrames - 33, rawStart))
+            let nominalLen = max(33, Math.iround(Double(loopBeats) * aGrid.period * sampleRate))
+            loopEndSample = min(aFrames, loopStartSample + nominalLen)
+            loopLength = max(33, loopEndSample - loopStartSample)
+        } else if hasLoopTrim {
             let minLoopSamples = max(64, Math.iround(0.15 * sampleRate))
             guard aFrames >= minLoopSamples else {
                 throw PlanError("The loop does not fit inside the outgoing song.")
@@ -322,7 +333,7 @@ enum GeometryBuilder {
             }
             return Double(mB0) / sampleRate + bGrid.time(beat)
         }
-        let applyLoopExtension = extendCutByOneLoop && !manualCutActive
+        let applyLoopExtension = extendCutByOneLoop && !manualCutActive && !loopDisabled
         let effectiveCutStartBeat = applyLoopExtension ? (cutStartBeat + loopBeats) : cutStartBeat
         let effectiveCutEndBeat = applyLoopExtension ? (cutEndBeat + loopBeats) : cutEndBeat
         let tCut0 = bBeatTime(effectiveCutStartBeat)
@@ -356,7 +367,7 @@ enum GeometryBuilder {
             tBMidRevealEnd = nil
             jVocalEnd = jSwap
         }
-        let endBeat = max(max(max(jSwap, jCutoff), jVocalEnd), jCutEnd) + loopBeats
+        let endBeat = max(max(max(jSwap, jCutoff), jVocalEnd), jCutEnd) + (loopDisabled ? 4 : loopBeats)
         let passes = Int(ceil(Double(endBeat) / Double(loopBeats)))
         let seamHalf = max(8, Math.iround(0.0025 * sampleRate))
         let tailSamples = Math.iround(4 * periodA * sampleRate) + Math.iround(sampleRate)
@@ -371,6 +382,7 @@ enum GeometryBuilder {
             loopEndSample: loopEndSample,
             loopLength: loopLength,
             hasLoopTrim: hasLoopTrim,
+            loopDisabled: loopDisabled,
             endBeat: endBeat,
             tR: tR,
             periodA: periodA,
@@ -493,6 +505,7 @@ enum GeometryBuilder {
         }
         return TransitionGeometry(
             sampleRate: sampleRate,
+            loopDisabled: loopDisabled,
             aStart: aStart,
             preBeats: preBeats,
             x0: x0,
@@ -550,8 +563,16 @@ enum GeometryBuilder {
         loopStartSample: Int,
         loopEndSample: Int,
         loopLength: Int,
-        hasLoopTrim: Bool = false
+        hasLoopTrim: Bool = false,
+        loopDisabled: Bool = false
     ) -> Int {
+        if loopDisabled {
+            if !hasLoopTrim {
+                return Math.iround(grid.time(loopStartBeat + beat) * sampleRate) - x0
+            }
+            let offset = Math.iround((grid.time(loopStartBeat + beat) - grid.time(loopStartBeat)) * sampleRate)
+            return max(0, loopStartSample + offset - x0)
+        }
         if !hasLoopTrim {
             if beat < loopBeats {
                 return Math.iround(grid.time(loopStartBeat + beat) * sampleRate) - x0
@@ -582,6 +603,7 @@ enum GeometryBuilder {
         loopEndSample: Int,
         loopLength: Int,
         hasLoopTrim: Bool,
+        loopDisabled: Bool,
         endBeat: Int,
         tR: Double,
         periodA: Double,
@@ -608,7 +630,8 @@ enum GeometryBuilder {
                 loopStartSample: loopStartSample,
                 loopEndSample: loopEndSample,
                 loopLength: loopLength,
-                hasLoopTrim: hasLoopTrim
+                hasLoopTrim: hasLoopTrim,
+                loopDisabled: loopDisabled
             )
             let outputTime = RampClock.outputTime(
                 beat: beat,

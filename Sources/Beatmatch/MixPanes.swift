@@ -61,7 +61,7 @@ struct AssistantPane: View {
     private func ghostButtons(_ decision: MixDecision) -> some View {
         let current = model.settings(from: from, to: to)
         VStack(alignment: .leading, spacing: 4) {
-            ghostRow(lang.t("Sløyfe", "Loop"), field: "loop", shown: decision.parameters.loopStartBeat != current.loopStartBeat || decision.parameters.loopBars != current.loopBars)
+            ghostRow(lang.t("Sløyfe", "Loop"), field: "loop", shown: decision.parameters.loopStartBeat != current.loopStartBeat || decision.parameters.loopBars != current.loopBars || decision.parameters.loopDisabled != current.loopDisabled)
             ghostRow(lang.t("Temporampe", "Tempo Ramp"), field: "ramp", shown: decision.parameters.rampBars != current.rampBars)
             ghostRow(lang.t("Kutt over 200 Hz", "Cut above 200 Hz"), field: "cut", shown: decision.parameters.aCutFinishBeat != current.aCutFinishBeat)
             ghostRow(lang.t("Bassbytte", "Bass Swap"), field: "swap", shown: decision.parameters.bassSwapBeat != current.bassSwapBeat)

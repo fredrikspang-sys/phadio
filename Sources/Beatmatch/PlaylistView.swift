@@ -286,7 +286,9 @@ struct PlaylistView: View {
             let s = model.settings(from: from, to: to)
             let bpmA = Int((60.0 / a.grid.period).rounded())
             let bpmB = Int((60.0 / b.grid.period).rounded())
-            let barsText = plan?.loop.map { lang.t("\($0.bars)t", "\($0.bars)b") } ?? "–"
+            let barsText = s.loopDisabled == true
+                ? lang.t("Av", "Off")
+                : (plan?.loop.map { lang.t("\($0.bars)t", "\($0.bars)b") } ?? "–")
             let teaserState = TeaserStateCache.shared.state(from: from, to: to, settings: s, plan: plan)
             let teaserTag: String? = {
                 switch teaserState {
@@ -315,7 +317,7 @@ struct PlaylistView: View {
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Color.blue.opacity(0.22)))
                 }
-                if s.loopReverseMode != .off {
+                if s.loopDisabled != true && s.loopReverseMode != .off {
                     let revTag: String = {
                         switch s.loopReverseMode {
                         case .off: return ""
@@ -989,16 +991,25 @@ private struct TransitionPane: View {
         let autoSwapLabel = plan.map { "Auto (\($0.swapBeat))" } ?? "Auto"
         return VStack(alignment: .leading, spacing: 12) {
             Picker(lang.t("Sløyfelengde", "Loop Length"), selection: Binding(
-                get: { settings.wrappedValue.loopBars ?? 0 },
-                set: { settings.wrappedValue.loopBars = $0 == 0 ? nil : $0 }
+                get: { settings.wrappedValue.loopDisabled == true ? -1 : (settings.wrappedValue.loopBars ?? 0) },
+                set: { val in
+                    if val == -1 {
+                        settings.wrappedValue.loopDisabled = true
+                        settings.wrappedValue.loopLengthBeats = nil
+                    } else {
+                        settings.wrappedValue.loopDisabled = nil
+                        settings.wrappedValue.loopBars = val == 0 ? nil : val
+                    }
+                }
             )) {
                 Text(autoLoopBarsLabel).tag(0)
+                Text(lang.t("Av", "Off")).tag(-1)
                 Text(lang.t("1 takt", "1 bar")).tag(1)
                 Text(lang.t("2 takter", "2 bars")).tag(2)
                 Text(lang.t("4 takter", "4 bars")).tag(4)
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 440)
+            .frame(maxWidth: 500)
             HStack(spacing: 16) {
                 Picker(lang.t("Sløyferevers", "Loop reverse"), selection: settings.loopReverseMode) {
                     Text(lang.t("Av", "Off")).tag(LoopReverseMode.off)
@@ -1007,13 +1018,14 @@ private struct TransitionPane: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 320)
+                .disabled(settings.wrappedValue.loopDisabled == true)
                 .help(lang.t(
                     "Manuelt valg: Av, Revers (baklengs sløyfe) eller Frem→Rev (fremoversløyfe + forlengelse med én baklengs sløyfe).",
                     "Manual option: Off, Reverse (backwards loop), or Fwd → Rev (forward loop extended by one reversed loop)."
                 ))
                 Toggle(lang.t("Fade til kutt", "Fade to cut"), isOn: settings.reverseLoopFadeToCut)
                     .toggleStyle(.checkbox)
-                    .disabled(settings.wrappedValue.loopReverseMode == .off)
+                    .disabled(settings.wrappedValue.loopDisabled == true || settings.wrappedValue.loopReverseMode == .off)
                     .help(lang.t(
                         "Fader den reverserte sløyfen jevnt ned til stillhet frem mot Kutt.",
                         "Fades the reversed loop smoothly to silence ending at Cut."

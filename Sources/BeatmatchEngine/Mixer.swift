@@ -54,6 +54,8 @@ public enum MixRenderer {
         if shift.clamped {
             warnings.append("The onset alignment wanted more than 40 ms. It was limited to 40 ms so a bad detection cannot shove the downbeat.")
         }
+        let loopOff = parameters.loopDisabled == true
+        let effectiveReverseMode: LoopReverseMode = loopOff ? .off : parameters.loopReverseMode
         let geometry = try GeometryBuilder.build(
             sampleRate: sr,
             aGrid: aGrid,
@@ -63,6 +65,7 @@ public enum MixRenderer {
             aStart: aStart,
             loopStartBeat: loop.startBeat,
             loopBeats: loop.lengthBeats,
+            loopDisabled: loopOff,
             loopStartTrimMs: parameters.loopStartTrimMs ?? 0,
             loopEndTrimMs: parameters.loopEndTrimMs ?? 0,
             rampBeats: plan.rampBeats,
@@ -73,7 +76,7 @@ public enum MixRenderer {
             phraseCutoffBeat: plan.phraseCutoffBeat,
             vocalGuard: plan.vocalGuard,
             manualCutActive: parameters.aCutFinishBeat != nil,
-            extendCutByOneLoop: parameters.loopReverseMode == .forwardThenReverse,
+            extendCutByOneLoop: effectiveReverseMode == .forwardThenReverse,
             bShiftSamples: shift.samples,
             lowHz: min(parameters.lowHz, parameters.highHz),
             highHz: max(parameters.lowHz, parameters.highHz),
@@ -107,7 +110,7 @@ public enum MixRenderer {
             aLeft: a.left,
             aRight: a.right,
             geometry: geometry,
-            reverseMode: parameters.loopReverseMode
+            reverseMode: effectiveReverseMode
         )
         if let maskA = parameters.aTransitionStems, maskA.anyMuted, let stemsA = aStems {
             LoopAssembler.applyTrackAStemFades(
@@ -118,7 +121,7 @@ public enum MixRenderer {
                 fades: parameters.aStemFades,
                 beatDurationSeconds: aBeatSec,
                 geometry: geometry,
-                reverseMode: parameters.loopReverseMode,
+                reverseMode: effectiveReverseMode,
                 defaultFadeFrames: stemFade
             )
         }
@@ -506,7 +509,7 @@ public enum MixRenderer {
                 windowBeats: 16
             )
         }()
-        let reverseMode = parameters?.loopReverseMode ?? .off
+        let reverseMode: LoopReverseMode = (parameters?.loopDisabled == true) ? .off : (parameters?.loopReverseMode ?? .off)
         let reverseFadeActive = (reverseMode != .off) && (parameters?.reverseLoopFadeToCut == true)
         let tReverseCycleStart = RampClock.outputTime(
             beat: geometry.loopBeats,
@@ -991,6 +994,7 @@ enum LoopAssembler {
         assembleCore(
             readLeft: { pcm(aLeft, $0) },
             readRight: { pcm(aRight, $0) },
+            sourceCount: min(aLeft.count, aRight.count),
             geometry: geometry,
             reverseMode: reverseMode
         )
@@ -1011,6 +1015,7 @@ enum LoopAssembler {
             readRight: { index in
                 (index >= 0 && index < aRight.count) ? Double(aRight[index]) : 0.0
             },
+            sourceCount: min(aLeft.count, aRight.count),
             geometry: geometry,
             reverseMode: reverseMode
         )
@@ -1080,6 +1085,7 @@ enum LoopAssembler {
     private static func assembleCore(
         readLeft: (Int) -> Double,
         readRight: (Int) -> Double,
+        sourceCount: Int,
         geometry: TransitionGeometry,
         reverseMode: LoopReverseMode
     ) -> (left: [Double], right: [Double]) {
@@ -1097,6 +1103,33 @@ enum LoopAssembler {
                 left.append(readLeft(index))
                 right.append(readRight(index))
             }
+        }
+        if geometry.loopDisabled {
+            // Straight blend: pass Track A contiguously with zero loop wraps or splices.
+            // If Track A ends before the transition finishes, fade smoothly to silence at sourceCount
+            // and zero-pad the remaining tail so Rubber Band stays click-free and within bounds.
+            let lastMapInput = geometry.map.last?.inputFrame ?? max(0, le - x0)
+            let totalNeeded = max(max(0, ls - x0) + 64, lastMapInput + tailLen)
+            let srcEnd = x0 + totalNeeded
+            left.reserveCapacity(totalNeeded)
+            right.reserveCapacity(totalNeeded)
+            take(x0, srcEnd)
+            if srcEnd > sourceCount && sourceCount > x0 {
+                let endIdx = min(left.count, sourceCount - x0)
+                let minFadeOrigin = max(0, ls - x0)
+                let available = max(0, endIdx - minFadeOrigin)
+                let fadeLen = min(Math.iround(0.050 * geometry.sampleRate), available)
+                if fadeLen > 1 {
+                    let fadeStart = endIdx - fadeLen
+                    for j in 0..<fadeLen {
+                        let u = (Double(j) + 0.5) / Double(fadeLen)
+                        let gain = 0.5 * (1.0 + cos(Double.pi * u))
+                        left[fadeStart + j] *= gain
+                        right[fadeStart + j] *= gain
+                    }
+                }
+            }
+            return (left, right)
         }
         func appendReversedCycle() {
             for j in 0..<length {

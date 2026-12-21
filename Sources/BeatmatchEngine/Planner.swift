@@ -153,6 +153,7 @@ public enum TransitionPlanner {
             aStart: 0,
             loopStartBeat: loop.startBeat,
             loopBeats: loop.lengthBeats,
+            loopDisabled: parameters.loopDisabled == true,
             loopStartTrimMs: parameters.loopStartTrimMs ?? 0,
             loopEndTrimMs: parameters.loopEndTrimMs ?? 0,
             rampBeats: plan.rampBeats,
@@ -163,7 +164,7 @@ public enum TransitionPlanner {
             phraseCutoffBeat: plan.phraseCutoffBeat,
             vocalGuard: plan.vocalGuard,
             manualCutActive: parameters.aCutFinishBeat != nil,
-            extendCutByOneLoop: parameters.loopReverseMode == .forwardThenReverse,
+            extendCutByOneLoop: (parameters.loopDisabled != true) && (parameters.loopReverseMode == .forwardThenReverse),
             bShiftSamples: 0,
             lowHz: parameters.lowHz,
             highHz: parameters.highHz,
@@ -173,6 +174,7 @@ public enum TransitionPlanner {
         ) else { return nil }
         let bar = 4 * outgoingGrid.period
         return TransitionTimeline(
+            loopDisabled: geometry.loopDisabled,
             loopStart: geometry.tR,
             loopLength: Double(geometry.loopLength) / geometry.sampleRate,
             bEntry: geometry.tB0,

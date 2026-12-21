@@ -158,6 +158,8 @@ public enum LoopReverseMode: String, Codable, Sendable, Equatable, CaseIterable 
 }
 
 public struct TransitionParameters: Sendable, Equatable, Codable {
+    /// When true, Track A plays straight through without repeating any loop slice (straight blend). Nil or false = normal looping.
+    public var loopDisabled: Bool?
     /// 1, 2 or 4. Nil keeps the automatic choice (4 bars, else 2).
     public var loopBars: Int?
     /// Beat index where the loop starts. Nil keeps the automatic pick.
@@ -210,17 +212,19 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         set { loopReverseMode = newValue ? .reverse : .off }
     }
 
-    /// True when any manual loop start, length, or micro-trim override is active.
+    /// True when any manual loop start, length, off, or micro-trim override is active.
     public var hasLoopOverride: Bool {
-        loopStartBeat != nil
+        loopDisabled == true
+            || loopStartBeat != nil
             || loopBars != nil
             || loopLengthBeats != nil
             || abs(loopStartTrimMs ?? 0) > 1e-6
             || abs(loopEndTrimMs ?? 0) > 1e-6
     }
 
-    /// Clears all manual loop start, length, and micro-trim overrides back to Auto.
+    /// Clears all manual loop start, length, off, and micro-trim overrides back to Auto.
     public mutating func resetLoopOverrides() {
+        loopDisabled = nil
         loopStartBeat = nil
         loopBars = nil
         loopLengthBeats = nil
@@ -229,6 +233,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
     }
 
     public init(
+        loopDisabled: Bool? = nil,
         loopBars: Int? = nil,
         loopStartBeat: Int? = nil,
         loopLengthBeats: Int? = nil,
@@ -259,6 +264,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         minLoopPositionPercent: Int = 70
     ) {
         self.minLoopPositionPercent = minLoopPositionPercent
+        self.loopDisabled = loopDisabled
         self.loopBars = loopBars
         self.loopStartBeat = loopStartBeat
         self.loopLengthBeats = loopLengthBeats
@@ -294,7 +300,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case loopBars, loopStartBeat, loopLengthBeats, loopStartTrimMs, loopEndTrimMs
+        case loopDisabled, loopBars, loopStartBeat, loopLengthBeats, loopStartTrimMs, loopEndTrimMs
         case tonalityDB, melodicMarginDB, highMarginDB
         case rampBars, bEntryBeat, aCutFinishBeat, bassSwapBeat
         case lowHz, highHz, aFaderDB, bGainDB, ceilingDBTP, echoCutOffsetBeats, teaserDisabled, aLoopLowpass
@@ -305,6 +311,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(loopDisabled, forKey: .loopDisabled)
         try c.encodeIfPresent(loopBars, forKey: .loopBars)
         try c.encodeIfPresent(loopStartBeat, forKey: .loopStartBeat)
         try c.encodeIfPresent(loopLengthBeats, forKey: .loopLengthBeats)
@@ -336,6 +343,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.loopDisabled = try c.decodeIfPresent(Bool.self, forKey: .loopDisabled)
         self.loopBars = try c.decodeIfPresent(Int.self, forKey: .loopBars)
         self.loopStartBeat = try c.decodeIfPresent(Int.self, forKey: .loopStartBeat)
         self.loopLengthBeats = try c.decodeIfPresent(Int.self, forKey: .loopLengthBeats)
@@ -458,6 +466,7 @@ public struct TransitionPlan: Sendable {
 }
 
 public struct TransitionTimeline: Sendable {
+    public var loopDisabled: Bool
     public var loopStart: Double
     public var loopLength: Double
     public var bEntry: Double
@@ -471,6 +480,7 @@ public struct TransitionTimeline: Sendable {
     public var windowEnd: Double
 
     public init(
+        loopDisabled: Bool = false,
         loopStart: Double,
         loopLength: Double,
         bEntry: Double,
@@ -483,6 +493,7 @@ public struct TransitionTimeline: Sendable {
         windowStart: Double,
         windowEnd: Double
     ) {
+        self.loopDisabled = loopDisabled
         self.loopStart = loopStart
         self.loopLength = loopLength
         self.bEntry = bEntry

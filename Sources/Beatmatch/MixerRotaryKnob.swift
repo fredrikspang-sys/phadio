@@ -507,24 +507,30 @@ struct TopMixerBar: View {
                     MixerRotaryKnob(
                         title: lang.t("Sløyfe", "Loop"),
                         value: loopBarsIndexBinding(from: from, to: to, effective: eff),
-                        range: 0...2,
+                        range: 0...3,
                         step: 1,
                         defaultValue: Double(Self.loopIndex(forBars: eff.plan?.loop?.bars ?? 2)),
                         format: "%.0f",
                         accent: .orange,
                         diameter: 34,
-                        isManualOverride: eff.settings.loopBars != nil || eff.settings.loopLengthBeats != nil,
+                        isManualOverride: eff.settings.loopDisabled == true || eff.settings.loopBars != nil || eff.settings.loopLengthBeats != nil,
                         valueOverrideText: {
+                            if eff.settings.loopDisabled == true {
+                                return lang.t("Av", "Off")
+                            }
                             if let beats = eff.settings.loopLengthBeats, beats % 4 != 0 || ![1, 2, 4].contains(beats / 4) {
                                 return lang.t("\(beats) sl", "\(beats) bt")
                             }
                             return Self.loopBarsText(Self.loopBarsValues[Self.loopIndex(forBars: eff.settings.loopBars ?? eff.plan?.loop?.bars ?? 2)])
                         }(),
-                        helpText: (eff.settings.loopBars != nil || eff.settings.loopLengthBeats != nil)
-                            ? lang.t("Manuell sløyfelengde (dobbeltklikk for Auto)", "Manual loop length (double-click for Auto)")
-                            : lang.t("Sløyfelengde · Auto: \(Self.loopBarsText(eff.plan?.loop?.bars ?? 2))", "Loop length · Auto: \(Self.loopBarsText(eff.plan?.loop?.bars ?? 2))"),
+                        helpText: eff.settings.loopDisabled == true
+                            ? lang.t("Sløyfe av · rett overgang uten repetisjon (dobbeltklikk for Auto)", "Loop off · straight blend without repeating (double-click for Auto)")
+                            : ((eff.settings.loopBars != nil || eff.settings.loopLengthBeats != nil)
+                                ? lang.t("Manuell sløyfelengde (dobbeltklikk for Auto)", "Manual loop length (double-click for Auto)")
+                                : lang.t("Sløyfelengde · Auto: \(Self.loopBarsText(eff.plan?.loop?.bars ?? 2))", "Loop length · Auto: \(Self.loopBarsText(eff.plan?.loop?.bars ?? 2))")),
                         onReset: {
                             var updated = model.binding(from: from, to: to).wrappedValue
+                            updated.loopDisabled = nil
                             updated.loopBars = nil
                             updated.loopLengthBeats = nil
                             model.binding(from: from, to: to).wrappedValue = updated
@@ -692,7 +698,8 @@ struct TopMixerBar: View {
     }
 
     private func reverseLoopPill(from: SongItem, to: SongItem, settings: TransitionParameters) -> some View {
-        let mode = settings.loopReverseMode
+        let loopOff = settings.loopDisabled == true
+        let mode: LoopReverseMode = loopOff ? .off : settings.loopReverseMode
         let active = mode != .off
         let label: String
         switch mode {
@@ -701,6 +708,7 @@ struct TopMixerBar: View {
         case .forwardThenReverse: label = lang.t("Frem→Rev •", "Fwd→Rev •")
         }
         return Button(action: {
+            guard !loopOff else { return }
             model.recordUndo(from: from, to: to)
             let next: LoopReverseMode
             switch mode {
@@ -717,8 +725,10 @@ struct TopMixerBar: View {
                 .padding(.vertical, 3)
                 .background(Capsule().fill(Color.purple.opacity(active ? 0.35 : 0.06)))
                 .foregroundColor(active ? .primary : .secondary)
+                .opacity(loopOff ? 0.45 : 1.0)
         }
         .buttonStyle(.plain)
+        .disabled(loopOff)
         .help(lang.t(
             "Klikk for å bytte manuelt mellom Av, Revers (baklengs sløyfe) og Frem→Rev (første sløyfe fremover, forlenges med én reversert sløyfe).",
             "Click to cycle manually between Off, Rev (reversed loop), and Fwd→Rev (first loop forward, extends by one reversed loop)."
@@ -726,7 +736,7 @@ struct TopMixerBar: View {
     }
 
     private func reverseFadePill(from: SongItem, to: SongItem, settings: TransitionParameters) -> some View {
-        let enabled = settings.loopReverseMode != .off
+        let enabled = (settings.loopDisabled != true) && (settings.loopReverseMode != .off)
         let on = enabled && settings.reverseLoopFadeToCut
         return Button(action: {
             guard enabled else { return }
@@ -929,32 +939,44 @@ struct TopMixerBar: View {
         )
     }
 
-    static let loopBarsValues = [1, 2, 4]
+    static let loopBarsValues = [0, 1, 2, 4]
 
     static func loopIndex(forBars bars: Int) -> Int {
-        if bars <= 1 { return 0 }
-        if bars <= 2 { return 1 }
-        return 2
+        if bars <= 0 { return 0 }
+        if bars <= 1 { return 1 }
+        if bars <= 2 { return 2 }
+        return 3
     }
 
     static func loopBarsText(_ bars: Int) -> String {
-        bars == 1 ? L("1 takt", "1 bar") : L("\(bars) takter", "\(bars) bars")
+        if bars <= 0 { return L("Av", "Off") }
+        return bars == 1 ? L("1 takt", "1 bar") : L("\(bars) takter", "\(bars) bars")
     }
 
-    /// Stepped 3-position selector: index 0/1/2 = 1/2/4 bars. Never yields 3 bars.
+    /// Stepped 4-position selector: index 0/1/2/3 = Off / 1 / 2 / 4 bars. Never yields 3 bars.
     private func loopBarsIndexBinding(from: SongItem, to: SongItem, effective: EffectiveTransitionKnobs) -> Binding<Double> {
         let binding = model.binding(from: from, to: to)
-        let shown = effective.settings.loopBars ?? effective.plan?.loop?.bars ?? 2
+        let shown = effective.settings.loopDisabled == true ? 0 : (effective.settings.loopBars ?? effective.plan?.loop?.bars ?? 2)
         return Binding(
             get: { Double(Self.loopIndex(forBars: shown)) },
             set: { raw in
-                let i = min(2, max(0, Int(raw.rounded())))
+                let i = min(3, max(0, Int(raw.rounded())))
                 let bars = Self.loopBarsValues[i]
-                if binding.wrappedValue.loopBars != bars || binding.wrappedValue.loopLengthBeats != nil {
-                    var updated = binding.wrappedValue
-                    updated.loopBars = bars
-                    updated.loopLengthBeats = nil
-                    binding.wrappedValue = updated
+                if bars == 0 {
+                    if binding.wrappedValue.loopDisabled != true || binding.wrappedValue.loopLengthBeats != nil {
+                        var updated = binding.wrappedValue
+                        updated.loopDisabled = true
+                        updated.loopLengthBeats = nil
+                        binding.wrappedValue = updated
+                    }
+                } else {
+                    if binding.wrappedValue.loopDisabled == true || binding.wrappedValue.loopBars != bars || binding.wrappedValue.loopLengthBeats != nil {
+                        var updated = binding.wrappedValue
+                        updated.loopDisabled = nil
+                        updated.loopBars = bars
+                        updated.loopLengthBeats = nil
+                        binding.wrappedValue = updated
+                    }
                 }
             }
         )

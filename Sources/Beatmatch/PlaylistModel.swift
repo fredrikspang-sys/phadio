@@ -627,9 +627,11 @@ final class PlaylistModel: ObservableObject {
         let key = pairKey(from, to)
         var current = parameters[key] ?? .v7
         let currentPlan = plan(from: from, to: to)
-        let loopBeats = current.loopLengthBeats
-            ?? currentPlan?.loop?.lengthBeats
-            ?? ((current.loopBars ?? 2) * 4)
+        let loopBeats = current.loopDisabled == true
+            ? 2
+            : (current.loopLengthBeats
+                ?? currentPlan?.loop?.lengthBeats
+                ?? ((current.loopBars ?? 2) * 4))
         let durBeats = Int(floor((Double(from.audio.frameCount) / max(1, from.audio.sampleRate) - aAnalysis.grid.c0) / max(1e-6, aAnalysis.grid.period)))
         let gridMax = max(aAnalysis.grid.indices.max() ?? 0, durBeats)
         let maxBeat = max(0, gridMax - loopBeats)
@@ -648,6 +650,7 @@ final class PlaylistModel: ObservableObject {
 
     func stepLoopLength(from: SongItem, to: SongItem, byBeats delta: Int) {
         let current = settings(from: from, to: to)
+        guard current.loopDisabled != true else { return }
         let currentPlan = plan(from: from, to: to)
         let baseLen = current.loopLengthBeats
             ?? currentPlan?.loop?.lengthBeats
@@ -698,6 +701,7 @@ final class PlaylistModel: ObservableObject {
     }
 
     func stepLoopEndTrim(from: SongItem, to: SongItem, byMs deltaMs: Double) {
+        guard settings(from: from, to: to).loopDisabled != true else { return }
         recordUndo(from: from, to: to)
         abAutoCompare = false
         let key = pairKey(from, to)
