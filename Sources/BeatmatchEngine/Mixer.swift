@@ -69,6 +69,7 @@ public enum MixRenderer {
             phraseCutoffBeat: plan.phraseCutoffBeat,
             vocalGuard: plan.vocalGuard,
             manualCutActive: parameters.aCutFinishBeat != nil,
+            extendCutByOneLoop: parameters.loopReverseMode == .forwardThenReverse,
             bShiftSamples: shift.samples,
             lowHz: min(parameters.lowHz, parameters.highHz),
             highHz: max(parameters.lowHz, parameters.highHz),
@@ -109,7 +110,7 @@ public enum MixRenderer {
             aLeft: effectiveA.left,
             aRight: effectiveA.right,
             geometry: geometry,
-            reverseLoop: parameters.reverseLoop
+            reverseMode: parameters.loopReverseMode
         )
         let stretched = try stretcher.stretch(
             left: assembled.left,
@@ -446,7 +447,10 @@ public enum MixRenderer {
             origin: origin
         )
         let swapKillTime = geometry.tSwap + 0.125 * geometry.periodB
-        let endTime = geometry.tPhraseCutoff.map { max(swapKillTime, $0) } ?? swapKillTime
+        let phraseEndTime = geometry.tPhraseCutoff.map { max(swapKillTime, $0) } ?? swapKillTime
+        let endTime = (parameters?.loopReverseMode == .forwardThenReverse)
+            ? max(phraseEndTime, geometry.tCut1 + 0.125 * geometry.periodB)
+            : phraseEndTime
         let kill = Int(endTime * sr) + 2
         let manualFadeDur = 0.75 * geometry.periodB
         let phraseFadeDur = 4.0 * geometry.periodB
@@ -487,9 +491,22 @@ public enum MixRenderer {
                 windowBeats: 16
             )
         }()
-        let reverseFadeActive = (parameters?.reverseLoop == true) && (parameters?.reverseLoopFadeToCut == true)
-        let reverseFadeStart = geometry.tR
-        let reverseFadeEnd = geometry.tCut1 > geometry.tR + 1e-9 ? geometry.tCut1 : geometry.tR + geometry.periodB
+        let reverseMode = parameters?.loopReverseMode ?? .off
+        let reverseFadeActive = (reverseMode != .off) && (parameters?.reverseLoopFadeToCut == true)
+        let tReverseCycleStart = RampClock.outputTime(
+            beat: geometry.loopBeats,
+            loopStart: geometry.tR,
+            periodA: geometry.periodA,
+            periodB: geometry.periodB,
+            rampBeats: geometry.rampBeats
+        )
+        let reverseFadeStart: Double
+        if reverseMode == .forwardThenReverse && geometry.tCut1 > tReverseCycleStart + 1e-9 {
+            reverseFadeStart = tReverseCycleStart
+        } else {
+            reverseFadeStart = geometry.tR
+        }
+        let reverseFadeEnd = geometry.tCut1 > reverseFadeStart + 1e-9 ? geometry.tCut1 : reverseFadeStart + geometry.periodB
         let melodicCut = plan.melodicClashCut && !geometry.manualCutActive && plan.vocalGuard == nil && !reverseFadeActive
         let echoOffsetBeats = (parameters ?? TransitionParameters()).echoCutOffsetBeats
         let minEchoCut = max(Double(geometry.nAExact) / sr, geometry.tB0 - 8.0 * geometry.periodB)
@@ -501,7 +518,8 @@ public enum MixRenderer {
             ? min(geometry.tSwap, tEchoCut + 0.15 * geometry.periodB)
             : min(geometry.tSwap, geometry.tB0 + 4 * geometry.periodB)
         let tMidHit = min(geometry.tSwap, max(geometry.tB0, geometry.tCut1 + geometry.periodB))
-        let aMidFadeEnd = min(geometry.tSwap, max(tMidHit + 8 * geometry.periodB, geometry.tB0 + 16 * geometry.periodB))
+        let baseMidFadeEnd = min(geometry.tSwap, max(tMidHit + 8 * geometry.periodB, geometry.tB0 + 16 * geometry.periodB))
+        let aMidFadeEnd = reverseMode == .forwardThenReverse ? max(baseMidFadeEnd, geometry.tCut1) : baseMidFadeEnd
         let postFadeSpan = max(4 * geometry.periodB, aMidFadeEnd - geometry.tB0)
         let earlyMidFadeStart = max(geometry.tR, geometry.tB0 - min(16 * geometry.periodB, postFadeSpan))
 
@@ -549,7 +567,9 @@ public enum MixRenderer {
             //   clamped to >= tR) extending into B (aMidFadeEnd, up to tB0 + 12 beats or tSwap),
             //   so A's voice/midrange tapers gently into silence while keeping A's bass solid until tSwap.
             let aRestGain: Double
-            if geometry.manualCutActive {
+            if reverseFadeActive {
+                aRestGain = 1.0
+            } else if geometry.manualCutActive {
                 let fadeStart = max(geometry.tB0, geometry.tCut1 - manualFadeDur)
                 aRestGain = Curves.equalPowerOut(time, fadeStart, geometry.tCut1)
             } else if melodicCut {
@@ -951,7 +971,7 @@ enum LoopAssembler {
         aLeft: [Int16],
         aRight: [Int16],
         geometry: TransitionGeometry,
-        reverseLoop: Bool = false
+        reverseMode: LoopReverseMode = .off
     ) -> (left: [Double], right: [Double]) {
         let x0 = geometry.x0
         let ls = geometry.loopStartSample
@@ -968,7 +988,15 @@ enum LoopAssembler {
                 right.append(pcm(aRight, index))
             }
         }
-        if !reverseLoop {
+        func appendReversedCycle() {
+            for j in 0..<length {
+                let src = le - 1 - j
+                left.append(pcm(aLeft, src))
+                right.append(pcm(aRight, src))
+            }
+        }
+        switch reverseMode {
+        case .off:
             take(x0, le)
             if passes > 1 {
                 for _ in 0..<(passes - 1) { take(ls, le) }
@@ -990,52 +1018,98 @@ enum LoopAssembler {
                 }
             }
             return (left, right)
-        }
-        // Reverse loop: keep pre-loop lead-in forward so nAExact and stretchLag stay bit-exact.
-        take(x0, ls)
-        for _ in 0..<passes {
-            for j in 0..<length {
-                let src = le - 1 - j
-                left.append(pcm(aLeft, src))
-                right.append(pcm(aRight, src))
+
+        case .reverse:
+            // Reverse every loop cycle; keep pre-loop lead-in forward so nAExact and stretchLag stay bit-exact.
+            take(x0, ls)
+            for _ in 0..<passes {
+                appendReversedCycle()
             }
-        }
-        if length > 0 {
-            for j in 0..<tailLen {
-                let src = le - 1 - (j % length)
-                left.append(pcm(aLeft, src))
-                right.append(pcm(aRight, src))
+            if length > 0 {
+                for j in 0..<tailLen {
+                    let src = le - 1 - (j % length)
+                    left.append(pcm(aLeft, src))
+                    right.append(pcm(aRight, src))
+                }
             }
-        }
-        guard h > 0 else { return (left, right) }
-        // Entry seam: forward lead-in -> first reversed loop cycle at ls - x0.
-        let entrySeam = ls - x0
-        for i in 0..<(2 * h) {
-            let dest = entrySeam - h + i
-            guard dest >= 0, dest < left.count else { continue }
-            let rel = i - h
-            let u = (Double(i) + 0.5) / Double(2 * h)
-            let wIn = 0.5 * (1 - cos(Double.pi * u))
-            let wOut = 1 - wIn
-            left[dest] = pcm(aLeft, ls + rel) * wOut + pcm(aLeft, le - 1 - rel) * wIn
-            right[dest] = pcm(aRight, ls + rel) * wOut + pcm(aRight, le - 1 - rel) * wIn
-        }
-        // Wrap seams between consecutive reversed cycles.
-        for k in 0..<passes {
-            let seam = (le - x0) + k * length
-            let start = seam - h
+            guard h > 0 else { return (left, right) }
+            let entrySeam = ls - x0
             for i in 0..<(2 * h) {
-                let dest = start + i
+                let dest = entrySeam - h + i
                 guard dest >= 0, dest < left.count else { continue }
                 let rel = i - h
                 let u = (Double(i) + 0.5) / Double(2 * h)
                 let wIn = 0.5 * (1 - cos(Double.pi * u))
                 let wOut = 1 - wIn
-                left[dest] = pcm(aLeft, ls - 1 - rel) * wOut + pcm(aLeft, le - 1 - rel) * wIn
-                right[dest] = pcm(aRight, ls - 1 - rel) * wOut + pcm(aRight, le - 1 - rel) * wIn
+                left[dest] = pcm(aLeft, ls + rel) * wOut + pcm(aLeft, le - 1 - rel) * wIn
+                right[dest] = pcm(aRight, ls + rel) * wOut + pcm(aRight, le - 1 - rel) * wIn
             }
+            for k in 0..<passes {
+                let seam = (le - x0) + k * length
+                let start = seam - h
+                for i in 0..<(2 * h) {
+                    let dest = start + i
+                    guard dest >= 0, dest < left.count else { continue }
+                    let rel = i - h
+                    let u = (Double(i) + 0.5) / Double(2 * h)
+                    let wIn = 0.5 * (1 - cos(Double.pi * u))
+                    let wOut = 1 - wIn
+                    left[dest] = pcm(aLeft, ls - 1 - rel) * wOut + pcm(aLeft, le - 1 - rel) * wIn
+                    right[dest] = pcm(aRight, ls - 1 - rel) * wOut + pcm(aRight, le - 1 - rel) * wIn
+                }
+            }
+            return (left, right)
+
+        case .forwardThenReverse:
+            // Cycle 0 forward (contiguous with x0..<ls), cycle 1 reversed, alternating forward/reverse.
+            take(x0, ls)
+            for c in 0..<passes {
+                if c % 2 == 0 {
+                    take(ls, le)
+                } else {
+                    appendReversedCycle()
+                }
+            }
+            if length > 0 {
+                if passes % 2 == 0 {
+                    for j in 0..<tailLen {
+                        let src = ls + (j % length)
+                        left.append(pcm(aLeft, src))
+                        right.append(pcm(aRight, src))
+                    }
+                } else {
+                    for j in 0..<tailLen {
+                        let src = le - 1 - (j % length)
+                        left.append(pcm(aLeft, src))
+                        right.append(pcm(aRight, src))
+                    }
+                }
+            }
+            guard h > 0 else { return (left, right) }
+            // Entry seam at ls - x0 is already sample-contiguous (forward -> forward).
+            // Crossfade every alternating seam between forward and reversed cycles.
+            for k in 0..<passes {
+                let seam = (le - x0) + k * length
+                let start = seam - h
+                let fwdToRev = (k % 2 == 0)
+                for i in 0..<(2 * h) {
+                    let dest = start + i
+                    guard dest >= 0, dest < left.count else { continue }
+                    let rel = i - h
+                    let u = (Double(i) + 0.5) / Double(2 * h)
+                    let wIn = 0.5 * (1 - cos(Double.pi * u))
+                    let wOut = 1 - wIn
+                    if fwdToRev {
+                        left[dest] = pcm(aLeft, le + rel) * wOut + pcm(aLeft, le - 1 - rel) * wIn
+                        right[dest] = pcm(aRight, le + rel) * wOut + pcm(aRight, le - 1 - rel) * wIn
+                    } else {
+                        left[dest] = pcm(aLeft, ls - 1 - rel) * wOut + pcm(aLeft, ls + rel) * wIn
+                        right[dest] = pcm(aRight, ls - 1 - rel) * wOut + pcm(aRight, ls + rel) * wIn
+                    }
+                }
+            }
+            return (left, right)
         }
-        return (left, right)
     }
 
     private static func pcm(_ channel: [Int16], _ index: Int) -> Double {

@@ -302,8 +302,15 @@ struct PlaylistView: View {
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Color.blue.opacity(0.22)))
                 }
-                if s.reverseLoop {
-                    Text(s.reverseLoopFadeToCut ? "REV↘" : "REV")
+                if s.loopReverseMode != .off {
+                    let revTag: String = {
+                        switch s.loopReverseMode {
+                        case .off: return ""
+                        case .reverse: return s.reverseLoopFadeToCut ? "REV↘" : "REV"
+                        case .forwardThenReverse: return s.reverseLoopFadeToCut ? "F→R↘" : "F→R"
+                        }
+                    }()
+                    Text(revTag)
                         .font(.system(size: 9, weight: .semibold))
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
@@ -822,15 +829,20 @@ private struct TransitionPane: View {
             .pickerStyle(.segmented)
             .frame(maxWidth: 440)
             HStack(spacing: 16) {
-                Toggle(lang.t("Reverser sløyfe", "Reverse loop"), isOn: settings.reverseLoop)
-                    .toggleStyle(.checkbox)
-                    .help(lang.t(
-                        "Spiller A sin sløyfe baklengs låst til slagrutenettet.",
-                        "Plays Track A's loop backwards locked to the beat grid."
-                    ))
+                Picker(lang.t("Sløyferevers", "Loop reverse"), selection: settings.loopReverseMode) {
+                    Text(lang.t("Av", "Off")).tag(LoopReverseMode.off)
+                    Text(lang.t("Revers", "Reverse")).tag(LoopReverseMode.reverse)
+                    Text(lang.t("Frem→Rev", "Fwd → Rev")).tag(LoopReverseMode.forwardThenReverse)
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 320)
+                .help(lang.t(
+                    "Manuelt valg: Av, Revers (baklengs sløyfe) eller Frem→Rev (fremoversløyfe + forlengelse med én baklengs sløyfe).",
+                    "Manual option: Off, Reverse (backwards loop), or Fwd → Rev (forward loop extended by one reversed loop)."
+                ))
                 Toggle(lang.t("Fade til kutt", "Fade to cut"), isOn: settings.reverseLoopFadeToCut)
                     .toggleStyle(.checkbox)
-                    .disabled(!settings.wrappedValue.reverseLoop)
+                    .disabled(settings.wrappedValue.loopReverseMode == .off)
                     .help(lang.t(
                         "Fader den reverserte sløyfen jevnt ned til stillhet frem mot Kutt.",
                         "Fades the reversed loop smoothly to silence ending at Cut."

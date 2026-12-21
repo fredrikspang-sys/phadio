@@ -662,28 +662,41 @@ struct TopMixerBar: View {
     }
 
     private func reverseLoopPill(from: SongItem, to: SongItem, settings: TransitionParameters) -> some View {
-        let on = settings.reverseLoop
+        let mode = settings.loopReverseMode
+        let active = mode != .off
+        let label: String
+        switch mode {
+        case .off: label = lang.t("Revers: Av", "Rev: Off")
+        case .reverse: label = lang.t("Revers •", "Rev •")
+        case .forwardThenReverse: label = lang.t("Frem→Rev •", "Fwd→Rev •")
+        }
         return Button(action: {
             model.recordUndo(from: from, to: to)
-            model.binding(from: from, to: to).wrappedValue.reverseLoop = !on
+            let next: LoopReverseMode
+            switch mode {
+            case .off: next = .reverse
+            case .reverse: next = .forwardThenReverse
+            case .forwardThenReverse: next = .off
+            }
+            model.binding(from: from, to: to).wrappedValue.loopReverseMode = next
             clearMeasurementsOnEnd(from: from, to: to)(false)
         }) {
-            Text(on ? lang.t("Reverser sløyfe: På •", "Reverse loop: On •") : lang.t("Reverser sløyfe", "Reverse loop"))
+            Text(label)
                 .font(.system(size: 10, weight: .semibold))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(Color.purple.opacity(on ? 0.35 : 0.06)))
-                .foregroundColor(on ? .primary : .secondary)
+                .background(Capsule().fill(Color.purple.opacity(active ? 0.35 : 0.06)))
+                .foregroundColor(active ? .primary : .secondary)
         }
         .buttonStyle(.plain)
         .help(lang.t(
-            "Spiller A sin sløyfe baklengs låst til slagrutenettet (bit-eksakt før Rampe).",
-            "Plays Track A's loop backwards locked to the beat grid (bit-exact before Ramp)."
+            "Klikk for å bytte manuelt mellom Av, Revers (baklengs sløyfe) og Frem→Rev (første sløyfe fremover, forlenges med én reversert sløyfe).",
+            "Click to cycle manually between Off, Rev (reversed loop), and Fwd→Rev (first loop forward, extends by one reversed loop)."
         ))
     }
 
     private func reverseFadePill(from: SongItem, to: SongItem, settings: TransitionParameters) -> some View {
-        let enabled = settings.reverseLoop
+        let enabled = settings.loopReverseMode != .off
         let on = enabled && settings.reverseLoopFadeToCut
         return Button(action: {
             guard enabled else { return }

@@ -66,6 +66,13 @@ public struct SongAnalysis: Sendable {
     }
 }
 
+/// Manual per-transition loop reverse mode (never auto-selected by the planner).
+public enum LoopReverseMode: String, Codable, Sendable, Equatable, CaseIterable {
+    case off
+    case reverse
+    case forwardThenReverse
+}
+
 public struct TransitionParameters: Sendable, Equatable, Codable {
     /// 1, 2 or 4. Nil keeps the automatic choice (4 bars, else 2).
     public var loopBars: Int?
@@ -95,10 +102,16 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
     public var aTransitionStems: StemMask?
     /// Optional 4-stem mute mask applied to incoming song B during the transition zone (nil = all stems on).
     public var bTransitionStems: StemMask?
-    /// When true, Track A's loop cycles play backwards on the beat grid.
-    public var reverseLoop: Bool
-    /// When true (with reverseLoop), fades Track A's loop smoothly to silence ending at Cut (tCut1).
+    /// Manual loop reverse mode (.off, .reverse, or .forwardThenReverse which extends by +1 loop).
+    public var loopReverseMode: LoopReverseMode
+    /// When true (with loopReverseMode != .off), fades Track A's reversed loop smoothly to silence ending at Cut (tCut1).
     public var reverseLoopFadeToCut: Bool
+
+    /// Convenience compatibility flag (true when loopReverseMode != .off).
+    public var reverseLoop: Bool {
+        get { loopReverseMode != .off }
+        set { loopReverseMode = newValue ? .reverse : .off }
+    }
 
     public init(
         loopBars: Int? = nil,
@@ -120,7 +133,8 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         aLoopLowpass: Bool? = nil,
         aTransitionStems: StemMask? = nil,
         bTransitionStems: StemMask? = nil,
-        reverseLoop: Bool = false,
+        loopReverseMode: LoopReverseMode = .off,
+        reverseLoop: Bool? = nil,
         reverseLoopFadeToCut: Bool = false
     ) {
         self.loopBars = loopBars
@@ -142,7 +156,13 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         self.aLoopLowpass = aLoopLowpass
         self.aTransitionStems = aTransitionStems
         self.bTransitionStems = bTransitionStems
-        self.reverseLoop = reverseLoop
+        if loopReverseMode != .off {
+            self.loopReverseMode = loopReverseMode
+        } else if let legacy = reverseLoop {
+            self.loopReverseMode = legacy ? .reverse : .off
+        } else {
+            self.loopReverseMode = .off
+        }
         self.reverseLoopFadeToCut = reverseLoopFadeToCut
     }
 
@@ -151,7 +171,32 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         case rampBars, bEntryBeat, aCutFinishBeat, bassSwapBeat
         case lowHz, highHz, aFaderDB, bGainDB, ceilingDBTP, echoCutOffsetBeats, teaserDisabled, aLoopLowpass
         case aTransitionStems, bTransitionStems
-        case reverseLoop, reverseLoopFadeToCut
+        case loopReverseMode, reverseLoop, reverseLoopFadeToCut
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(loopBars, forKey: .loopBars)
+        try c.encodeIfPresent(loopStartBeat, forKey: .loopStartBeat)
+        try c.encode(tonalityDB, forKey: .tonalityDB)
+        try c.encode(melodicMarginDB, forKey: .melodicMarginDB)
+        try c.encode(highMarginDB, forKey: .highMarginDB)
+        try c.encode(rampBars, forKey: .rampBars)
+        try c.encode(bEntryBeat, forKey: .bEntryBeat)
+        try c.encodeIfPresent(aCutFinishBeat, forKey: .aCutFinishBeat)
+        try c.encodeIfPresent(bassSwapBeat, forKey: .bassSwapBeat)
+        try c.encode(lowHz, forKey: .lowHz)
+        try c.encode(highHz, forKey: .highHz)
+        try c.encode(aFaderDB, forKey: .aFaderDB)
+        try c.encode(bGainDB, forKey: .bGainDB)
+        try c.encode(ceilingDBTP, forKey: .ceilingDBTP)
+        try c.encode(echoCutOffsetBeats, forKey: .echoCutOffsetBeats)
+        try c.encodeIfPresent(teaserDisabled, forKey: .teaserDisabled)
+        try c.encodeIfPresent(aLoopLowpass, forKey: .aLoopLowpass)
+        try c.encodeIfPresent(aTransitionStems, forKey: .aTransitionStems)
+        try c.encodeIfPresent(bTransitionStems, forKey: .bTransitionStems)
+        try c.encode(loopReverseMode, forKey: .loopReverseMode)
+        try c.encode(reverseLoopFadeToCut, forKey: .reverseLoopFadeToCut)
     }
 
     public init(from decoder: Decoder) throws {
@@ -175,7 +220,13 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         self.aLoopLowpass = try c.decodeIfPresent(Bool.self, forKey: .aLoopLowpass)
         self.aTransitionStems = try c.decodeIfPresent(StemMask.self, forKey: .aTransitionStems)
         self.bTransitionStems = try c.decodeIfPresent(StemMask.self, forKey: .bTransitionStems)
-        self.reverseLoop = try c.decodeIfPresent(Bool.self, forKey: .reverseLoop) ?? false
+        if let mode = try c.decodeIfPresent(LoopReverseMode.self, forKey: .loopReverseMode) {
+            self.loopReverseMode = mode
+        } else if let legacy = try c.decodeIfPresent(Bool.self, forKey: .reverseLoop), legacy {
+            self.loopReverseMode = .reverse
+        } else {
+            self.loopReverseMode = .off
+        }
         self.reverseLoopFadeToCut = try c.decodeIfPresent(Bool.self, forKey: .reverseLoopFadeToCut) ?? false
     }
 

@@ -225,6 +225,7 @@ enum GeometryBuilder {
         phraseCutoffBeat: Int? = nil,
         vocalGuard: VocalGuard? = nil,
         manualCutActive: Bool = false,
+        extendCutByOneLoop: Bool = false,
         bShiftSamples: Int,
         lowHz: Double,
         highHz: Double,
@@ -292,10 +293,14 @@ enum GeometryBuilder {
             }
             return Double(mB0) / sampleRate + bGrid.time(beat)
         }
+        let effectiveCutEndBeat = extendCutByOneLoop ? (cutEndBeat + loopBeats) : cutEndBeat
         let tCut0 = bBeatTime(cutStartBeat)
-        let tCut1 = bBeatTime(cutEndBeat)
+        let tCut1 = bBeatTime(effectiveCutEndBeat)
         let tSwap = tB0 + Double(beatsAfterEntry) * bOverlapPeriod
         let jSwap = rampBeats + max(1, Int(ceil(Double(beatsAfterEntry) / octaveScale)))
+        let jCutEnd = extendCutByOneLoop
+            ? rampBeats + max(1, Int(ceil(Double(max(1, effectiveCutEndBeat - entryBeat)) / octaveScale)))
+            : jSwap
         let tPhraseCutoff: Double?
         let jCutoff: Int
         if let cutoffBeat = phraseCutoffBeat {
@@ -320,7 +325,7 @@ enum GeometryBuilder {
             tBMidRevealEnd = nil
             jVocalEnd = jSwap
         }
-        let endBeat = max(max(jSwap, jCutoff), jVocalEnd) + loopBeats
+        let endBeat = max(max(max(jSwap, jCutoff), jVocalEnd), jCutEnd) + loopBeats
         let passes = Int(ceil(Double(endBeat) / Double(loopBeats)))
         let seamHalf = max(8, Math.iround(0.0025 * sampleRate))
         let tailSamples = Math.iround(4 * periodA * sampleRate) + Math.iround(sampleRate)
@@ -351,8 +356,11 @@ enum GeometryBuilder {
         let crossfadeEnd = max(nAExact, Math.iround((tR - 0.010) * sampleRate))
         let swapHalf = 0.25 * periodB / 2
         let latestEnd = max(
-            max(tSwap + swapHalf, tPhraseCutoff ?? (tSwap + swapHalf)),
-            tBMidRevealEnd ?? (tSwap + swapHalf)
+            max(
+                max(tSwap + swapHalf, tPhraseCutoff ?? (tSwap + swapHalf)),
+                tBMidRevealEnd ?? (tSwap + swapHalf)
+            ),
+            extendCutByOneLoop ? (tCut1 + swapHalf) : 0
         )
         let ditherRamp = max(1, Math.iround(0.05 * sampleRate))
         var bStretch: BStretchSpec? = nil
