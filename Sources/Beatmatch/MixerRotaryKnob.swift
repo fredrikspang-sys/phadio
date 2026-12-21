@@ -642,7 +642,10 @@ struct TopMixerBar: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     eqPopoverButton(from: from, to: to, eff: eff, defaults: defaults)
-                    abComparePill(from: from, to: to)
+                    HStack(spacing: 4) {
+                        staggeredExitPill(from: from, to: to, settings: eff.settings)
+                        abComparePill(from: from, to: to)
+                    }
                 }
 
             }
@@ -695,6 +698,27 @@ struct TopMixerBar: View {
         }
         .buttonStyle(.plain)
         .help(lang.t("Lavpass på A-loopen (~300 Hz) for å fjerne melodi og beholde bare rytme/bass", "Lowpass on A-loop (~300 Hz) to remove melody and keep rhythm/bass only"))
+    }
+
+    private func staggeredExitPill(from: SongItem, to: SongItem, settings: TransitionParameters) -> some View {
+        let on = settings.staggeredEQExit == true
+        return Button(action: {
+            model.recordUndo(from: from, to: to)
+            model.binding(from: from, to: to).wrappedValue.staggeredEQExit = on ? nil : true
+            clearMeasurementsOnEnd(from: from, to: to)(false)
+        }) {
+            Text(on ? lang.t("3-bånds ut: På •", "3-Band Exit: On •") : lang.t("3-bånds ut", "3-Band Exit"))
+                .font(.system(size: 10, weight: .semibold))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.teal.opacity(on ? 0.35 : 0.08)))
+                .foregroundColor(on ? .primary : .secondary)
+        }
+        .buttonStyle(.plain)
+        .help(lang.t(
+            "Trinnvis 3-bånds uttoning på låt A: bass → diskant → mellomtone (bassen byttes ved Bassbytte, diskant fader ut først, mellomtone henger igjen)",
+            "Bass → Highs → Mids staggered exit on Track A (low swaps at Bass Swap, highs clear first, mids linger and fade out)"
+        ))
     }
 
     private func reverseLoopPill(from: SongItem, to: SongItem, settings: TransitionParameters) -> some View {

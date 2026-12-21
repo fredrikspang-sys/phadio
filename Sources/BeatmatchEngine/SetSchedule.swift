@@ -308,6 +308,7 @@ public enum SetScheduleBuilder {
                     vocalGuard: plan.vocalGuard,
                     manualCutActive: params.aCutFinishBeat != nil,
                     extendCutByOneLoop: (params.loopDisabled != true) && (params.loopReverseMode == .forwardThenReverse),
+                    staggeredEQExit: params.staggeredEQExit == true,
                     bShiftSamples: 0,
                     lowHz: min(params.lowHz, params.highHz),
                     highHz: max(params.lowHz, params.highHz),

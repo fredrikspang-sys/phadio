@@ -190,6 +190,8 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
     public var teaserDisabled: Bool?
     /// Optional 64-bit native-rate LR24 low-pass (~300 Hz) applied only to A's looped portion.
     public var aLoopLowpass: Bool?
+    /// Optional staggered 3-band Track A exit (Bass -> Highs -> Mids) after the bass swap.
+    public var staggeredEQExit: Bool?
     /// Optional 4-stem mute mask applied to outgoing song A during the transition zone (nil = all stems on).
     public var aTransitionStems: StemMask?
     /// Optional 4-stem mute mask applied to incoming song B during the transition zone (nil = all stems on).
@@ -254,6 +256,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         echoCutOffsetBeats: Double = 0.0,
         teaserDisabled: Bool? = nil,
         aLoopLowpass: Bool? = nil,
+        staggeredEQExit: Bool? = nil,
         aTransitionStems: StemMask? = nil,
         bTransitionStems: StemMask? = nil,
         aStemFades: StemFadeSettings? = nil,
@@ -285,6 +288,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         self.echoCutOffsetBeats = echoCutOffsetBeats
         self.teaserDisabled = teaserDisabled
         self.aLoopLowpass = aLoopLowpass
+        self.staggeredEQExit = staggeredEQExit
         self.aTransitionStems = aTransitionStems
         self.bTransitionStems = bTransitionStems
         self.aStemFades = aStemFades
@@ -303,7 +307,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         case loopDisabled, loopBars, loopStartBeat, loopLengthBeats, loopStartTrimMs, loopEndTrimMs
         case tonalityDB, melodicMarginDB, highMarginDB
         case rampBars, bEntryBeat, aCutFinishBeat, bassSwapBeat
-        case lowHz, highHz, aFaderDB, bGainDB, ceilingDBTP, echoCutOffsetBeats, teaserDisabled, aLoopLowpass
+        case lowHz, highHz, aFaderDB, bGainDB, ceilingDBTP, echoCutOffsetBeats, teaserDisabled, aLoopLowpass, staggeredEQExit
         case aTransitionStems, bTransitionStems, aStemFades, bStemFades
         case loopReverseMode, reverseLoop, reverseLoopFadeToCut
         case minLoopPositionPercent
@@ -332,6 +336,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         try c.encode(echoCutOffsetBeats, forKey: .echoCutOffsetBeats)
         try c.encodeIfPresent(teaserDisabled, forKey: .teaserDisabled)
         try c.encodeIfPresent(aLoopLowpass, forKey: .aLoopLowpass)
+        try c.encodeIfPresent(staggeredEQExit, forKey: .staggeredEQExit)
         try c.encodeIfPresent(aTransitionStems, forKey: .aTransitionStems)
         try c.encodeIfPresent(bTransitionStems, forKey: .bTransitionStems)
         try c.encodeIfPresent(aStemFades, forKey: .aStemFades)
@@ -364,6 +369,7 @@ public struct TransitionParameters: Sendable, Equatable, Codable {
         self.echoCutOffsetBeats = try c.decodeIfPresent(Double.self, forKey: .echoCutOffsetBeats) ?? 0.0
         self.teaserDisabled = try c.decodeIfPresent(Bool.self, forKey: .teaserDisabled)
         self.aLoopLowpass = try c.decodeIfPresent(Bool.self, forKey: .aLoopLowpass)
+        self.staggeredEQExit = try c.decodeIfPresent(Bool.self, forKey: .staggeredEQExit)
         self.aTransitionStems = try c.decodeIfPresent(StemMask.self, forKey: .aTransitionStems)
         self.bTransitionStems = try c.decodeIfPresent(StemMask.self, forKey: .bTransitionStems)
         self.aStemFades = try c.decodeIfPresent(StemFadeSettings.self, forKey: .aStemFades)
@@ -474,6 +480,8 @@ public struct TransitionTimeline: Sendable {
     public var cutStart: Double
     public var cutEnd: Double
     public var swap: Double
+    public var staggerHighEnd: Double?
+    public var staggerEnd: Double?
     public var exactUntil: Double
     public var exactBFrom: Double
     public var windowStart: Double
@@ -488,6 +496,8 @@ public struct TransitionTimeline: Sendable {
         cutStart: Double,
         cutEnd: Double,
         swap: Double,
+        staggerHighEnd: Double? = nil,
+        staggerEnd: Double? = nil,
         exactUntil: Double,
         exactBFrom: Double,
         windowStart: Double,
@@ -501,6 +511,8 @@ public struct TransitionTimeline: Sendable {
         self.cutStart = cutStart
         self.cutEnd = cutEnd
         self.swap = swap
+        self.staggerHighEnd = staggerHighEnd
+        self.staggerEnd = staggerEnd
         self.exactUntil = exactUntil
         self.exactBFrom = exactBFrom
         self.windowStart = windowStart

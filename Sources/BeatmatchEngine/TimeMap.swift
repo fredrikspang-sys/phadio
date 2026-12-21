@@ -179,6 +179,8 @@ struct TransitionGeometry: Sendable {
     var tCut0: Double
     var tCut1: Double
     var tSwap: Double
+    var tStaggerHighEnd: Double?
+    var tStaggerEnd: Double?
     var tPhraseCutoff: Double?
     var tBMidRevealStart: Double?
     var tBMidRevealEnd: Double?
@@ -230,6 +232,7 @@ enum GeometryBuilder {
         vocalGuard: VocalGuard? = nil,
         manualCutActive: Bool = false,
         extendCutByOneLoop: Bool = false,
+        staggeredEQExit: Bool = false,
         bShiftSamples: Int,
         lowHz: Double,
         highHz: Double,
@@ -367,7 +370,39 @@ enum GeometryBuilder {
             tBMidRevealEnd = nil
             jVocalEnd = jSwap
         }
-        let endBeat = max(max(max(jSwap, jCutoff), jVocalEnd), jCutEnd) + (loopDisabled ? 4 : loopBeats)
+        let tStaggerHighEnd: Double?
+        let tStaggerEnd: Double?
+        let jStaggerEnd: Int
+        if staggeredEQExit {
+            let desiredExtraBeats: Int
+            if manualCutActive && effectiveCutEndBeat > swapBeat + 2 {
+                desiredExtraBeats = effectiveCutEndBeat - swapBeat
+            } else if let cutoffBeat = phraseCutoffBeat, cutoffBeat > swapBeat + 16 {
+                desiredExtraBeats = cutoffBeat - swapBeat
+            } else {
+                desiredExtraBeats = 16
+            }
+            let bRemainSec = Double(bFrames) / sampleRate - bGrid.time(swapBeat) - 0.25
+            let maxExtraBeats = max(0, Int(floor(bRemainSec / nativePeriodB)))
+            let staggerExtraBeats = min(desiredExtraBeats, maxExtraBeats)
+            if staggerExtraBeats >= 2 {
+                let exitEnd = tSwap + Double(staggerExtraBeats) * bOverlapPeriod
+                let exitDur = exitEnd - tSwap
+                let highFadeDur = min(0.5 * exitDur, 16.0 * bOverlapPeriod)
+                tStaggerHighEnd = tSwap + highFadeDur
+                tStaggerEnd = exitEnd
+                jStaggerEnd = rampBeats + max(1, Int(ceil(Double(beatsAfterEntry + staggerExtraBeats) / octaveScale)))
+            } else {
+                tStaggerHighEnd = nil
+                tStaggerEnd = nil
+                jStaggerEnd = jSwap
+            }
+        } else {
+            tStaggerHighEnd = nil
+            tStaggerEnd = nil
+            jStaggerEnd = jSwap
+        }
+        let endBeat = max(max(max(max(jSwap, jCutoff), jVocalEnd), jCutEnd), jStaggerEnd) + (loopDisabled ? 4 : loopBeats)
         let passes = Int(ceil(Double(endBeat) / Double(loopBeats)))
         let seamHalf = max(8, Math.iround(0.0025 * sampleRate))
         let tailSamples = Math.iround(4 * periodA * sampleRate) + Math.iround(sampleRate)
@@ -401,10 +436,13 @@ enum GeometryBuilder {
         let swapHalf = 0.25 * periodB / 2
         let latestEnd = max(
             max(
-                max(tSwap + swapHalf, tPhraseCutoff ?? (tSwap + swapHalf)),
-                tBMidRevealEnd ?? (tSwap + swapHalf)
+                max(
+                    max(tSwap + swapHalf, tPhraseCutoff ?? (tSwap + swapHalf)),
+                    tBMidRevealEnd ?? (tSwap + swapHalf)
+                ),
+                (applyLoopExtension || manualCutActive) ? (tCut1 + swapHalf) : 0
             ),
-            (applyLoopExtension || manualCutActive) ? (tCut1 + swapHalf) : 0
+            tStaggerEnd.map { $0 + swapHalf } ?? 0
         )
         let ditherRamp = max(1, Math.iround(0.05 * sampleRate))
         var bStretch: BStretchSpec? = nil
@@ -523,6 +561,8 @@ enum GeometryBuilder {
             tCut0: tCut0,
             tCut1: tCut1,
             tSwap: tSwap,
+            tStaggerHighEnd: tStaggerHighEnd,
+            tStaggerEnd: tStaggerEnd,
             tPhraseCutoff: tPhraseCutoff,
             tBMidRevealStart: tBMidRevealStart,
             tBMidRevealEnd: tBMidRevealEnd,

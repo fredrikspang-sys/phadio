@@ -317,6 +317,13 @@ struct PlaylistView: View {
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Color.blue.opacity(0.22)))
                 }
+                if s.staggeredEQExit == true {
+                    Text("EQ3")
+                        .font(.system(size: 9, weight: .semibold))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.teal.opacity(0.24)))
+                }
                 if s.loopDisabled != true && s.loopReverseMode != .off {
                     let revTag: String = {
                         switch s.loopReverseMode {

@@ -322,6 +322,7 @@ extension PlaylistModel {
         merged.loopDisabled = previous?.loopDisabled
         merged.teaserDisabled = previous?.teaserDisabled
         merged.aLoopLowpass = previous?.aLoopLowpass
+        merged.staggeredEQExit = previous?.staggeredEQExit
         merged.loopReverseMode = previous?.loopReverseMode ?? .off
         merged.reverseLoopFadeToCut = previous?.reverseLoopFadeToCut ?? false
         parameters[key] = merged
@@ -1055,7 +1056,7 @@ extension PlaylistModel {
         let loopLenOverride = settings.loopLengthBeats ?? -1
         let loopStartTrim = settings.loopStartTrimMs ?? 0
         let loopEndTrim = settings.loopEndTrimMs ?? 0
-        return "mix|\(from.url.path)|\(to.url.path)|\(from.audio.frameCount)|\(to.audio.frameCount)|\(from.audio.sampleRate)|\(settings.loopDisabled == true)|\(loopStart)|\(loopLen)|\(loopLenOverride)|\(loopStartTrim)|\(loopEndTrim)|\(plan.rampBeats)|\(plan.entryBeat)|\(plan.cutStartBeat)|\(plan.cutEndBeat)|\(plan.swapBeat)|\(plan.melodicClashCut)|\(plan.phraseCutoffBeat ?? -1)|\(plan.vocalGuard != nil)|\(settings.tonalityDB)|\(settings.melodicMarginDB)|\(settings.highMarginDB)|\(settings.lowHz)|\(settings.highHz)|\(settings.aFaderDB)|\(settings.bGainDB)|\(settings.ceilingDBTP)|\(settings.echoCutOffsetBeats)|\(settings.teaserDisabled == true)|\(settings.aLoopLowpass == true)|\(settings.loopReverseMode.rawValue)|\(settings.reverseLoopFadeToCut)|\(settings.aTransitionStems ?? .allOn)|\(settings.bTransitionStems ?? .allOn)|\(settings.aStemFades ?? .defaultFast)|\(settings.bStemFades ?? .defaultFast)|\(barsBefore)|\(barsAfter)"
+        return "mix|\(from.url.path)|\(to.url.path)|\(from.audio.frameCount)|\(to.audio.frameCount)|\(from.audio.sampleRate)|\(settings.loopDisabled == true)|\(loopStart)|\(loopLen)|\(loopLenOverride)|\(loopStartTrim)|\(loopEndTrim)|\(plan.rampBeats)|\(plan.entryBeat)|\(plan.cutStartBeat)|\(plan.cutEndBeat)|\(plan.swapBeat)|\(plan.melodicClashCut)|\(plan.phraseCutoffBeat ?? -1)|\(plan.vocalGuard != nil)|\(settings.tonalityDB)|\(settings.melodicMarginDB)|\(settings.highMarginDB)|\(settings.lowHz)|\(settings.highHz)|\(settings.aFaderDB)|\(settings.bGainDB)|\(settings.ceilingDBTP)|\(settings.echoCutOffsetBeats)|\(settings.teaserDisabled == true)|\(settings.aLoopLowpass == true)|\(settings.staggeredEQExit == true)|\(settings.loopReverseMode.rawValue)|\(settings.reverseLoopFadeToCut)|\(settings.aTransitionStems ?? .allOn)|\(settings.bTransitionStems ?? .allOn)|\(settings.aStemFades ?? .defaultFast)|\(settings.bStemFades ?? .defaultFast)|\(barsBefore)|\(barsAfter)"
     }
 
     private func auditionCacheKey(from: SongItem, to: SongItem?, spec: AuditionSpec) -> String {

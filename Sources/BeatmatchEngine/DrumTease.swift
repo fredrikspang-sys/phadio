@@ -80,6 +80,7 @@ public enum DrumTease {
             vocalGuard: transitionPlan.vocalGuard,
             manualCutActive: parameters.aCutFinishBeat != nil,
             extendCutByOneLoop: (parameters.loopDisabled != true) && (parameters.loopReverseMode == .forwardThenReverse),
+            staggeredEQExit: parameters.staggeredEQExit == true,
             bShiftSamples: 0,
             lowHz: min(parameters.lowHz, parameters.highHz),
             highHz: max(parameters.lowHz, parameters.highHz),

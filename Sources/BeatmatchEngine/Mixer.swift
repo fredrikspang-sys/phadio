@@ -77,6 +77,7 @@ public enum MixRenderer {
             vocalGuard: plan.vocalGuard,
             manualCutActive: parameters.aCutFinishBeat != nil,
             extendCutByOneLoop: effectiveReverseMode == .forwardThenReverse,
+            staggeredEQExit: parameters.staggeredEQExit == true,
             bShiftSamples: shift.samples,
             lowHz: min(parameters.lowHz, parameters.highHz),
             highHz: max(parameters.lowHz, parameters.highHz),
@@ -464,17 +465,22 @@ public enum MixRenderer {
             geometry: geometry,
             origin: origin
         )
+        let staggeredExit = (parameters?.staggeredEQExit == true) && geometry.tStaggerEnd != nil && geometry.tStaggerHighEnd != nil
+        let tStaggerHighEnd = staggeredExit ? geometry.tStaggerHighEnd : nil
+        let tStaggerExitEnd = staggeredExit ? geometry.tStaggerEnd : nil
         let swapKillTime = geometry.tSwap + 0.125 * geometry.periodB
         let phraseEndTime = geometry.tPhraseCutoff.map { max(swapKillTime, $0) } ?? swapKillTime
-        let endTime = (parameters?.loopReverseMode == .forwardThenReverse || geometry.manualCutActive)
+        let baseEndTime = (parameters?.loopReverseMode == .forwardThenReverse || geometry.manualCutActive)
             ? max(phraseEndTime, geometry.tCut1 + 0.125 * geometry.periodB)
             : phraseEndTime
+        let endTime = tStaggerExitEnd.map { max(baseEndTime, $0 + 0.125 * geometry.periodB) } ?? baseEndTime
         let kill = Int(endTime * sr) + 2
         let manualFadeDur = 0.75 * geometry.periodB
         let phraseFadeDur = 4.0 * geometry.periodB
         let aGain = Math.fromDB(geometry.aFaderDB)
         let aFaderStart = geometry.tR
-        let aFaderEnd = geometry.tCut1 > geometry.tR + 1e-9 ? geometry.tCut1 : geometry.tR + geometry.periodB
+        let aFaderTarget = tStaggerExitEnd ?? geometry.tCut1
+        let aFaderEnd = aFaderTarget > geometry.tR + 1e-9 ? aFaderTarget : geometry.tR + geometry.periodB
         let bGain = Math.fromDB(geometry.bGainDB)
         let match = Math.fromDB(gmatch)
         var outL = [Double](repeating: 0, count: outputCount)
@@ -525,7 +531,7 @@ public enum MixRenderer {
             reverseFadeStart = geometry.tR
         }
         let reverseFadeEnd = geometry.tCut1 > reverseFadeStart + 1e-9 ? geometry.tCut1 : reverseFadeStart + geometry.periodB
-        let melodicCut = plan.melodicClashCut && !geometry.manualCutActive && plan.vocalGuard == nil && !reverseFadeActive
+        let melodicCut = plan.melodicClashCut && !geometry.manualCutActive && plan.vocalGuard == nil && !reverseFadeActive && !staggeredExit
         let echoOffsetBeats = (parameters ?? TransitionParameters()).echoCutOffsetBeats
         let minEchoCut = max(Double(geometry.nAExact) / sr, geometry.tB0 - 8.0 * geometry.periodB)
         let maxEchoCut = min(Double(geometry.nBExact) / sr - 0.1 * geometry.periodB, geometry.tSwap - 0.1 * geometry.periodB)
@@ -550,10 +556,13 @@ public enum MixRenderer {
         var aPercWinStart = 0
         var aPercL: [Double] = []
         var aPercR: [Double] = []
+        var aPercMidL: [Double] = []
+        var aPercMidR: [Double] = []
         if duckAPerc {
             let pad = Math.iround(0.5 * sr)
             let w0 = max(0, Math.iround(percDuckStart * sr) - origin - pad)
-            let w1 = min(outputCount, Math.iround(max(aMidFadeEnd, geometry.tPhraseCutoff ?? aMidFadeEnd) * sr) - origin + pad)
+            let hpssEnd = max(max(aMidFadeEnd, geometry.tPhraseCutoff ?? aMidFadeEnd), tStaggerExitEnd ?? aMidFadeEnd)
+            let w1 = min(outputCount, Math.iround(hpssEnd * sr) - origin + pad)
             if w1 - w0 > 2048 {
                 aPercWinStart = w0
                 let stft = STFT(nFFT: 2048, hop: 512)
@@ -562,6 +571,11 @@ public enum MixRenderer {
                 let len = w1 - w0
                 aPercL = stft.synthesize(HPSS.separate(stft.analyze(sliceL), margin: 1.0, power: 2.0, kernel: 17).percussive, length: len)
                 aPercR = stft.synthesize(HPSS.separate(stft.analyze(sliceR), margin: 1.0, power: 2.0, kernel: 17).percussive, length: len)
+                if staggeredExit {
+                    let highCut = max(geometry.lowHz, geometry.highHz)
+                    aPercMidL = Crossover.lowpassLR24(aPercL, fc: highCut, sampleRate: sr)
+                    aPercMidR = Crossover.lowpassLR24(aPercR, fc: highCut, sampleRate: sr)
+                }
             }
         }
 
@@ -606,33 +620,70 @@ public enum MixRenderer {
             } else {
                 aRestGain = Curves.equalPowerOut(time, earlyMidFadeStart, aMidFadeEnd)
             }
-            // A-fader: smooth channel-fader pull from Ramp (tR) to Cut (tCut1).
+            // A-fader: smooth channel-fader pull from Ramp (tR) to Cut (tCut1) or staggered exit end.
             let fader = Curves.raisedCosine(time, aFaderStart, aFaderEnd, 1, aGain)
-            var aRestLVal = aSplitL.rest[i]
-            var aRestRVal = aSplitR.rest[i]
-            if !aPercL.isEmpty && time > percDuckStart {
-                let pIdx = i - aPercWinStart
-                if pIdx >= 0 && pIdx < aPercL.count {
-                    let aPercGain: Double
-                    if hasDrumTease, let tease = drumTease {
-                        if time <= geometry.tB0 {
-                            aPercGain = Curves.raisedCosine(time, tease.teaseStartTime, geometry.tB0, 1.0, 0.35)
-                        } else {
-                            aPercGain = Curves.raisedCosine(time, geometry.tB0, percDuckPostEnd, 0.35, 0.0)
-                        }
-                    } else {
-                        aPercGain = Curves.raisedCosine(time, geometry.tB0, percDuckPostEnd, 1.0, 0.0)
-                    }
-                    let sub = 1.0 - aPercGain
-                    aRestLVal -= sub * aPercL[pIdx]
-                    aRestRVal -= sub * aPercR[pIdx]
-                }
-            }
             let reverseFade = reverseFadeActive
                 ? Curves.raisedCosine(time, reverseFadeStart, reverseFadeEnd, 1.0, 0.0)
                 : 1.0
-            var al = (aSplitL.low[i] * aLowGain + aRestLVal * aRestGain * fader) * reverseFade
-            var ar = (aSplitR.low[i] * aLowGain + aRestRVal * aRestGain * fader) * reverseFade
+            var al: Double
+            var ar: Double
+            if let tHighEnd = tStaggerHighEnd, let tExit = tStaggerExitEnd {
+                // Staggered 3-band Track A exit (Bass -> Highs -> Mids):
+                // Low swaps out at tSwap; High clears first [tSwap, tHighEnd]; Mid lingers and fades [tHighEnd, tExit].
+                let aHighGain = reverseFadeActive ? 1.0 : Curves.raisedCosine(time, geometry.tSwap, tHighEnd, 1.0, 0.0)
+                let aMidGain = reverseFadeActive ? 1.0 : Curves.raisedCosine(time, tHighEnd, tExit, 1.0, 0.0)
+                var aMidLVal = aBandsL.mid[i]
+                var aMidRVal = aBandsR.mid[i]
+                var aHighLVal = aBandsL.high[i]
+                var aHighRVal = aBandsR.high[i]
+                if !aPercL.isEmpty && time > percDuckStart {
+                    let pIdx = i - aPercWinStart
+                    if pIdx >= 0 && pIdx < aPercL.count {
+                        let aPercGain: Double
+                        if hasDrumTease, let tease = drumTease {
+                            if time <= geometry.tB0 {
+                                aPercGain = Curves.raisedCosine(time, tease.teaseStartTime, geometry.tB0, 1.0, 0.35)
+                            } else {
+                                aPercGain = Curves.raisedCosine(time, geometry.tB0, percDuckPostEnd, 0.35, 0.0)
+                            }
+                        } else {
+                            aPercGain = Curves.raisedCosine(time, geometry.tB0, percDuckPostEnd, 1.0, 0.0)
+                        }
+                        let sub = 1.0 - aPercGain
+                        let pMidL = aPercMidL[pIdx]
+                        let pMidR = aPercMidR[pIdx]
+                        aMidLVal -= sub * pMidL
+                        aMidRVal -= sub * pMidR
+                        aHighLVal -= sub * (aPercL[pIdx] - pMidL)
+                        aHighRVal -= sub * (aPercR[pIdx] - pMidR)
+                    }
+                }
+                al = (aSplitL.low[i] * aLowGain + (aMidLVal * aMidGain + aHighLVal * aHighGain) * fader) * reverseFade
+                ar = (aSplitR.low[i] * aLowGain + (aMidRVal * aMidGain + aHighRVal * aHighGain) * fader) * reverseFade
+            } else {
+                var aRestLVal = aSplitL.rest[i]
+                var aRestRVal = aSplitR.rest[i]
+                if !aPercL.isEmpty && time > percDuckStart {
+                    let pIdx = i - aPercWinStart
+                    if pIdx >= 0 && pIdx < aPercL.count {
+                        let aPercGain: Double
+                        if hasDrumTease, let tease = drumTease {
+                            if time <= geometry.tB0 {
+                                aPercGain = Curves.raisedCosine(time, tease.teaseStartTime, geometry.tB0, 1.0, 0.35)
+                            } else {
+                                aPercGain = Curves.raisedCosine(time, geometry.tB0, percDuckPostEnd, 0.35, 0.0)
+                            }
+                        } else {
+                            aPercGain = Curves.raisedCosine(time, geometry.tB0, percDuckPostEnd, 1.0, 0.0)
+                        }
+                        let sub = 1.0 - aPercGain
+                        aRestLVal -= sub * aPercL[pIdx]
+                        aRestRVal -= sub * aPercR[pIdx]
+                    }
+                }
+                al = (aSplitL.low[i] * aLowGain + aRestLVal * aRestGain * fader) * reverseFade
+                ar = (aSplitR.low[i] * aLowGain + aRestRVal * aRestGain * fader) * reverseFade
+            }
             if tIndex < geometry.nAExact {
                 al = aL[i]
                 ar = aR[i]

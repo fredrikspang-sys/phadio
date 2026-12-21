@@ -949,15 +949,31 @@ struct TimelinePane: View {
             context.fill(Path(lpRect), with: .color(.blue.opacity(0.16)))
         }
 
-        // 2. A-track high/mid cut curve
+        // 2. A-track high/mid exit curve (staggered High -> Mid when staggeredEQExit == true)
         let aTop = aRect.minY + 6
         let aBot = aRect.maxY - 6
-        var aCurve = Path()
-        aCurve.move(to: CGPoint(x: aRect.minX, y: aTop))
-        aCurve.addLine(to: CGPoint(x: x(timeline.cutStart), y: aTop))
-        aCurve.addLine(to: CGPoint(x: x(timeline.cutEnd), y: aBot))
-        aCurve.addLine(to: CGPoint(x: aRect.maxX, y: aBot))
-        context.stroke(aCurve, with: .color(.red.opacity(0.75)), style: StrokeStyle(lineWidth: 1.6, dash: [5, 3]))
+        if settings.staggeredEQExit == true, let tHighEnd = timeline.staggerHighEnd, let tEnd = timeline.staggerEnd {
+            var highCurve = Path()
+            highCurve.move(to: CGPoint(x: aRect.minX, y: aTop))
+            highCurve.addLine(to: CGPoint(x: x(timeline.swap), y: aTop))
+            highCurve.addLine(to: CGPoint(x: x(tHighEnd), y: aBot))
+            highCurve.addLine(to: CGPoint(x: aRect.maxX, y: aBot))
+            context.stroke(highCurve, with: .color(.orange.opacity(0.85)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+
+            var midCurve = Path()
+            midCurve.move(to: CGPoint(x: aRect.minX, y: aTop))
+            midCurve.addLine(to: CGPoint(x: x(tHighEnd), y: aTop))
+            midCurve.addLine(to: CGPoint(x: x(tEnd), y: aBot))
+            midCurve.addLine(to: CGPoint(x: aRect.maxX, y: aBot))
+            context.stroke(midCurve, with: .color(.teal.opacity(0.88)), style: StrokeStyle(lineWidth: 1.7, dash: [6, 3]))
+        } else {
+            var aCurve = Path()
+            aCurve.move(to: CGPoint(x: aRect.minX, y: aTop))
+            aCurve.addLine(to: CGPoint(x: x(timeline.cutStart), y: aTop))
+            aCurve.addLine(to: CGPoint(x: x(timeline.cutEnd), y: aBot))
+            aCurve.addLine(to: CGPoint(x: aRect.maxX, y: aBot))
+            context.stroke(aCurve, with: .color(.red.opacity(0.75)), style: StrokeStyle(lineWidth: 1.6, dash: [5, 3]))
+        }
 
         // 3. B-track entry + bass-swap curve
         let bTop = bRect.minY + 6

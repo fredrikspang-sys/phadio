@@ -449,6 +449,7 @@ public enum MixClock {
                 vocalGuard: plan.vocalGuard,
                 manualCutActive: settings.aCutFinishBeat != nil,
                 extendCutByOneLoop: (settings.loopDisabled != true) && (settings.loopReverseMode == .forwardThenReverse),
+                staggeredEQExit: settings.staggeredEQExit == true,
                 bShiftSamples: 0,
                 lowHz: settings.lowHz,
                 highHz: settings.highHz,
